@@ -1569,7 +1569,7 @@ const RESUMEN_LINEAS = [
       { id:'costokit',   label:'Costo por unidad',      render:spRender('costokit') },
       { id:'importacion',label:'Costo de importación',  render:spRender('importacion') }
     ] },
-  { id:'esterilizacion', nombre:'ESTERILIZACIÓN', gid:'1556417137',
+  { id:'esterilizacion', nombre:'ESTERILIZACIÓN', gid:'1556417137', mant:true,
     opciones:[
       { id:'cierre',        label:'Gasto del mes',          render:esRender('cierre') },
       { id:'mensual',       label:'Gasto por mes',          render:esRender('mensual') },
@@ -1578,8 +1578,8 @@ const RESUMEN_LINEAS = [
       { id:'instituciones', label:'Top 10 instituciones',   render:esRender('instituciones') },
       { id:'costocaja',     label:'Costo por caja',         render:esRender('costocaja') },
       { id:'tipocx',        label:'Por tipo de cirugía',    render:esRender('tipocx') },
-      { id:'vg',            label:'Ahorro VG - PIEMCA',     render:esRender('vg') },
-      { id:'sinoficina',    label:'Si no se esteriliza en oficina', render:esRender('sinoficina') }
+      { id:'optimizacion',  label:'Optimización',           render:esRender('optimizacion') },
+      { id:'roi',           label:'Retorno de inversión',   render:esRender('roi') }
     ] }
 ];
 
@@ -1649,12 +1649,18 @@ function rvBuildOpciones(){
 
 // Las líneas con compras también necesitan la pestaña "Compras #1" (se descarga una sola vez y se comparte entre líneas)
 function rvConCompras(l, cb){
-  if(!l.compras || !COMPRAS_PESTANA.gid || rvState.cache.compras){ cb(); return; }
-  Papa.parse(rvUrl(COMPRAS_PESTANA.gid), {
+  // Pestañas auxiliares: Compras (líneas con compras) y Mantenimiento (Esterilización); se descargan una sola vez
+  const falta = [];
+  if(l.compras && COMPRAS_PESTANA.gid && !rvState.cache.compras) falta.push(['compras', COMPRAS_PESTANA.gid]);
+  if(l.mant && MANT_PESTANA.gid && !rvState.cache.mant) falta.push(['mant', MANT_PESTANA.gid]);
+  if(!falta.length){ cb(); return; }
+  let n = falta.length;
+  const fin = () => { if(--n === 0) cb(); };
+  falta.forEach(([k, gid]) => Papa.parse(rvUrl(gid), {
     download:true, skipEmptyLines:true,
-    complete:res => { rvState.cache.compras = res.data; cb(); },
-    error:err => { console.error('No se pudo cargar Compras', err); cb(); }
-  });
+    complete:res => { rvState.cache[k] = res.data; fin(); },
+    error:err => { console.error('No se pudo cargar la pestaña auxiliar', k, err); rvState.cache[k] = []; fin(); }
+  }));
 }
 
 function rvCargar(){
@@ -2161,7 +2167,7 @@ function vizRender(cfg, id, rows, el, linea){
     if(sa) sa.onchange = () => { st.anio = parseInt(sa.value, 10); pintar(); };
     if(sm) sm.onchange = () => { st.mes = parseInt(sm.value, 10); pintar(); };
     if(sp) sp.onchange = () => { st.periodo = sp.value === 'todo' ? 'todo' : parseInt(sp.value, 10); pintar(); };
-    document.getElementById('bvRefresh').onclick = () => { delete rvState.cache[linea.id]; delete rvState.cache.compras; rvCargar(); };
+    document.getElementById('bvRefresh').onclick = () => { delete rvState.cache[linea.id]; delete rvState.cache.compras; delete rvState.cache.mant; rvCargar(); };
     document.getElementById('bvExcel').onclick = () => vizExcel(cfg, v);
     document.getElementById('bvPdf').onclick = () => vizPdf(cfg, d, s);
   };
@@ -2998,6 +3004,8 @@ const VIZ_SP = {
 /* ============ COMPRAS (pestaña "Compras #1": todas las facturas de todas las líneas) ============ */
 // gid de la pestaña "Compras #1" publicada en la web (CSV). Mientras esté vacío, las vistas de inversión/costos avisan que falta conectarla.
 const COMPRAS_PESTANA = { nombre:'Compras #1', gid:'282754924' };
+// Gastos de mantenimiento de los equipos de vapor (pestaña "Base de Datos", columnas FECHA · COTIZACIÓN/FACTURA · PROCESO · EQUIPO · MONTO)
+const MANT_PESTANA = { nombre:'Base de Datos', gid:'1009912933' };
 // Cómo se reconoce a qué línea pertenece cada compra: por palabras que aparezcan en el PROVEEDOR o en la DESCRIPCIÓN (sin tildes ni mayúsculas).
 // Si una línea no recibe sus compras, agrega aquí la palabra que usas en esa pestaña para su proveedor o producto.
 const COMPRAS_LINEAS = {
@@ -3064,12 +3072,13 @@ const esUsd = n => '$' + Number(n || 0).toLocaleString('es-ES', { useGrouping:'a
 const esUsd2 = n => '$' + rvUsd2(n || 0);
 const esSum = (regs, k) => regs.reduce((t, r) => t + (r[k || 'monto'] || 0), 0);
 const esLblUsd = Object.assign({}, bvLabelEnd, { formatter:v => v ? esUsd(v) : '' });
-const esEsVG = r => { const k = r.instKey; return k.includes('vg') && k.includes('piemca'); };
+const esEsVG = r => !!r.vg;
+const esTxtVG = t => { const k = bvNorm(t); return k.includes('vg') || k.includes('piemca'); };
 
 function esParse(rows){
   const head = (rows[0] || []).map(bvNorm);
   const col = (pos, ...names) => { const i = head.findIndex(h => names.some(n => h === n || h.startsWith(n))); return i >= 0 ? i : (head.length >= 11 ? pos : -1); };
-  const ix = { inst:col(2, 'institucion'), fecha:col(4, 'fecha'), monto:col(7, 'monto $', 'monto usd', 'monto $.'), tipo:col(8, 'tipo de cx', 'tipo'), cajas:col(9, 'cant'), metodo:col(10, 'metodo') };
+  const ix = { vgcol:col(5, 'monto bs', 'monto bolivares'), inst:col(2, 'institucion'), fecha:col(4, 'fecha'), monto:col(7, 'monto $', 'monto usd', 'monto $.'), tipo:col(8, 'tipo de cx', 'tipo'), cajas:col(9, 'cant'), metodo:col(10, 'metodo') };
   const nombres = { inst:'Institución', fecha:'Fecha', monto:'Monto $', cajas:'Cant. cajas', metodo:'Método de esterilización' };
   const faltan = Object.keys(nombres).filter(k => ix[k] < 0).map(k => nombres[k]);
   if(faltan.length) return { error:'La pestaña Esterilización no tiene estas columnas: ' + faltan.join(', ') + '. Revisa los títulos de la fila 1.' };
@@ -3078,10 +3087,15 @@ function esParse(rows){
     const inst = String(r[ix.inst] || '').trim().replace(/\s+/g, ' '), f = bvFecha(r[ix.fecha]);
     const monto = rvNum(r[ix.monto]) || 0, cajas = rvNum(r[ix.cajas]);
     if(!f || (!inst && !monto)) return;              // el año sale siempre de la FECHA
+    // Regla VG: si el MONTO $ (columna H) está vacío o en 0, la caja se esterilizó en la oficina (VG - PIEMCA); también si la col. F o la institución dicen VG / PIEMCA
+    const marcaF = ix.vgcol >= 0 ? String(r[ix.vgcol] === undefined ? '' : r[ix.vgcol]).trim() : '';
+    const vg = monto === 0 || (marcaF !== '' && rvNum(marcaF) === null && esTxtVG(marcaF)) || esTxtVG(inst);   // MONTO $ (columna H) vacío o en 0 = esterilizada en VG - PIEMCA
+    const instBase = esTxtVG(inst) && !esTxtVG(marcaF) ? inst : inst.replace(/\s*\(VG\)\s*$/i, '');
     const mLab = String(r[ix.metodo] || '').trim().replace(/\s+/g, ' ') || 'Sin método';
     const mKey = bvNorm(mLab).includes('vapor') ? 'vapor' : (bvNorm(mLab).includes('sterrad') ? 'sterrad' : bvNorm(mLab));
-    regs.push({ anio:f.getFullYear(), fecha:f, mes:f.getMonth(), inst:inst || 'Sin institución', instKey:bvNorm(inst), metodo:mKey,
-      tipoCx:ix.tipo >= 0 ? String(r[ix.tipo] || '').trim() : '', cajas:cajas === null ? 0 : cajas, monto });
+    const nombre = (instBase || 'Sin institución') + (vg && !esTxtVG(inst) ? ' (VG)' : '');
+    regs.push({ anio:f.getFullYear(), fecha:f, mes:f.getMonth(), inst:nombre, instKey:bvNorm(nombre), metodo:mKey, vg,
+      tipoCx:ix.tipo >= 0 ? String(r[ix.tipo] || '').trim() : '', cajas:cajas === null ? 0 : cajas, monto:vg ? 0 : monto });
   });
   const tot = {}, lab = {};
   regs.forEach(r => { tot[r.metodo] = (tot[r.metodo] || 0) + r.monto; lab[r.metodo] = lab[r.metodo] || (r.metodo === 'vapor' ? 'Vapor' : (r.metodo === 'sterrad' ? 'Sterrad' : r.metodo.charAt(0).toUpperCase() + r.metodo.slice(1))); });
@@ -3089,7 +3103,29 @@ function esParse(rows){
   let n = 0;
   const metodos = Object.keys(tot).sort((a, b) => orden(a) - orden(b) || tot[b] - tot[a]).map(k => ({ key:k, label:lab[k], color:ES_COL[k] || ES_EXTRA[n++ % ES_EXTRA.length] }));
   const fechas = regs.map(r => r.fecha.getTime());
-  return { regs, metodos, anios:[...new Set(regs.map(r => r.anio))].sort((a, b) => a - b), ultima:fechas.length ? new Date(Math.max(...fechas)) : null };
+  const mant = esParseMant(rvState.cache.mant);
+  return { regs, mant, mantConectada:!!(rvState.cache.mant && rvState.cache.mant.length), metodos, anios:[...new Set(regs.map(r => r.anio))].sort((a, b) => a - b), ultima:fechas.length ? new Date(Math.max(...fechas)) : null };
+}
+// Mantenimiento de los equipos: se busca la fila de títulos (FECHA · PROCESO · EQUIPO · MONTO) donde esté; solo se leen esas columnas
+function esParseMant(rows){
+  const out = [];
+  if(!rows || !rows.length) return out;
+  let h = -1, ip = -1, ie = -1;
+  for(let i = 0; i < Math.min(rows.length, 15) && h < 0; i++){
+    const n = rows[i].map(bvNorm), a = n.findIndex(x => x === 'proceso'), b = n.findIndex(x => x === 'equipo');
+    if(a >= 0 && b >= 0){ h = i; ip = a; ie = b; }
+  }
+  if(h < 0) return out;
+  const n = rows[h].map(bvNorm);
+  let iF = -1; n.forEach((x, i) => { if(i < ip && x.startsWith('fecha')) iF = i; });     // la FECHA más cercana a la izquierda de PROCESO
+  let iM = -1; n.forEach((x, i) => { if(i > ie && iM < 0 && x.startsWith('monto')) iM = i; });
+  if(iF < 0 || iM < 0) return out;
+  rows.slice(h + 1).forEach(r => {
+    const f = bvFecha(r[iF]), m = rvNum(r[iM]);
+    if(!f || m === null) return;
+    out.push({ fecha:f, anio:f.getFullYear(), mes:f.getMonth(), proceso:String(r[ip] || '').trim().replace(/\s+/g, ' ') || 'Sin proceso', equipo:String(r[ie] || '').trim().replace(/\s+/g, ' ') || 'Sin equipo', monto:m });
+  });
+  return out;
 }
 function esSel(d){
   const st = rvState.es || (rvState.es = {});
@@ -3129,8 +3165,9 @@ function esTablaGrupos(d, regs, cols, o){
     const rs = regs.filter(r => r.metodo === m.key);
     const insts = {};
     rs.forEach(r => { insts[r.inst] = (insts[r.inst] || 0) + r.monto; });
-    const lista = Object.keys(insts).map(k => { const rr = rs.filter(r => r.inst === k); const v = cols.map(c => esSum(rr.filter(c.f))); return { nombre:k, v, t:o.total ? o.total(v) : v.reduce((a, b) => a + b, 0) }; })
-      .filter(x => x.t > 0 || x.v.some(Boolean)).sort((a, b) => b.t - a.t || a.nombre.localeCompare(b.nombre, 'es'));
+    const lista = Object.keys(insts).map(k => { const rr = rs.filter(r => r.inst === k); const v = cols.map(c => esSum(rr.filter(c.f))); return { nombre:k, vg:rr.some(r => r.vg && cols.some(c => c.f(r))), v, t:o.total ? o.total(v) : v.reduce((a, b) => a + b, 0) }; })
+      
+      .filter(x => x.t > 0 || x.v.some(Boolean) || x.vg).sort((a, b) => b.t - a.t || a.nombre.localeCompare(b.nombre, 'es'));
     const v = cols.map(c => esSum(rs.filter(c.f))), t = o.total ? o.total(v) : v.reduce((a, b) => a + b, 0);
     return { m, v, t, lista };
   });
@@ -3378,80 +3415,94 @@ function esVistaTipoCx(d, s){
   };
 }
 
-const ES_SIN_VG = 'Todavía no hay esterilizaciones registradas en "VG - PIEMCA" en este período. Cuando empieces a registrarlas (con ese nombre en la columna INSTITUCIÓN) esta lámina calculará el ahorro sola.';
-// Ahorro de esterilizar en la oficina (VG - PIEMCA) frente al resto de las clínicas
-function esVistaVG(d, s){
-  const p = s.periodo, base = esPorInstitucion(d, p), vg = base.filter(x => x.vg), ext = base.filter(x => !x.vg && x.c > 0 && x.m > 0);
-  const cV = vg.reduce((t, x) => t + x.c, 0), mV = vg.reduce((t, x) => t + x.m, 0);
+const ES_SIN_VG = 'Todavía no hay cajas esterilizadas en VG - PIEMCA en este período. Se detectan solas: cualquier cirugía cuyo MONTO $ (columna H) esté vacío o en 0.';
+// Optimización: lo que se evita pagar por esterilizar en los equipos de la oficina (VG - PIEMCA) en vez de enviar las cajas a las clínicas
+function esOptim(d, p){
+  const base = esPorInstitucion(d, p), vg = base.filter(x => x.vg), ext = base.filter(x => !x.vg && x.c > 0 && x.m > 0);
+  const cV = vg.reduce((t, x) => t + x.c, 0), cE = ext.reduce((t, x) => t + x.c, 0), mE = ext.reduce((t, x) => t + x.m, 0);
   if(!cV) return { aviso:ES_SIN_VG };
-  const cE = ext.reduce((t, x) => t + x.c, 0), mE = ext.reduce((t, x) => t + x.m, 0);
-  if(!cE) return { aviso:'No hay esterilizaciones en otras clínicas para comparar con VG - PIEMCA en este período.' };
-  const pcV = mV / cV, pcE = mE / cE, ahorroCaja = pcE - pcV, ahorro = ahorroCaja * cV;
-  const lista = ext.concat([{ n:'VG - PIEMCA', vg:true, c:cV, m:mV, pc:pcV }]).sort((a, b) => a.pc - b.pc);
-  const c2 = esBarrasH(lista.map(x => x.n), [{ label:'Costo por caja', data:lista.map(x => Math.round(x.pc * 100) / 100), backgroundColor:lista.map(x => x.vg ? '#E8A317' : ES_CAT[0]) }]);
-  c2.data.datasets[0].datalabels = Object.assign({}, bvLabelEnd, { formatter:v => esUsd2(v) });
+  if(!cE) return { aviso:'No hay esterilizaciones externas con costo para estimar cuánto costarían las cajas esterilizadas en VG - PIEMCA.' };
+  const pcE = mE / cE, esc = ext.map(x => ({ x, costo:x.pc * cV })).sort((a, b) => a.costo - b.costo);
+  return { vg, ext, cV, cE, mE, pcE, optim:pcE * cV, esc };
+}
+function esVistaOptimizacion(d, s){
+  const p = s.periodo, o = esOptim(d, p);
+  if(o.aviso) return { aviso:o.aviso };
+  const c = esBarrasH(o.esc.map(e => e.x.n), [{ label:'Costo estimado', data:o.esc.map(e => Math.round(e.costo * 100) / 100), backgroundColor:ES_CAT[0] }]);
+  const cajasVG = o.vg.map(x => ({ n:x.n, c:x.c }));
   return {
-    id:'vg', file:'Esterilizacion_ahorro_VG_PIEMCA_' + (p === 'todo' ? 'historico' : p),
-    title:'Ahorro con VG - PIEMCA · ' + esPer(p), sub:'Esterilizar en la oficina contra el costo medio del resto de las clínicas',
+    id:'optimizacion', file:'Esterilizacion_optimizacion_' + (p === 'todo' ? 'historico' : p),
+    title:'Optimización · ' + esPer(p), sub:'Cajas esterilizadas con los equipos de la oficina (VG - PIEMCA) y lo que habrían costado en clínicas',
     kpis:[
-      { l:'Costo por caja VG - PIEMCA', v:esUsd2(pcV) },
-      { l:'Costo medio otras clínicas', v:esUsd2(pcE) },
-      { l:'Ahorro por caja', v:esUsd2(ahorroCaja), cls:ahorroCaja >= 0 ? 'dash-good' : 'dash-bad' },
-      { l:'Ahorro total', v:esUsd(ahorro), cls:ahorro >= 0 ? 'dash-good' : 'dash-bad' },
-      { l:'Ahorro %', v:bvPctTxt(pcE ? ahorroCaja / pcE * 100 : null), cls:ahorroCaja >= 0 ? 'dash-good' : 'dash-bad' }
+      { l:'Cajas esterilizadas en VG - PIEMCA', v:rvFmt(o.cV) },
+      { l:'Costo medio por caja en clínicas', v:esUsd2(o.pcE) },
+      { l:'Costo optimizado', v:esUsd(o.optim), cls:'dash-good' },
+      { l:'Rango según clínica', v:esUsd(o.esc[0].costo) + ' – ' + esUsd(o.esc[o.esc.length - 1].costo) },
+      { l:'Gasto real en VG - PIEMCA', v:esUsd(0) }
     ],
-    charts:[
-      { h:320, half:true, pdfH:250, cfg:{ type:'bar', data:{ labels:['VG - PIEMCA', 'Otras clínicas (media)'], datasets:[{ label:'Costo por caja', data:[Math.round(pcV * 100) / 100, Math.round(pcE * 100) / 100], backgroundColor:['#E8A317', ES_CAT[0]],
-        borderRadius:4, borderSkipped:'bottom', maxBarThickness:70, datalabels:Object.assign({}, bvLabelEnd, { formatter:v => esUsd2(v) }) }] }, options:esOptsUsd({}) } },
-      { h:esAltoH(Math.max(lista.length, 4), 1), half:true, pdfH:Math.min(280, 40 + lista.length * 24), cfg:c2 }
-    ],
+    charts:[{ h:esAltoH(Math.max(o.esc.length, 4), 1), pdfH:Math.min(320, 40 + o.esc.length * 24), cfg:c }],
     table:{
-      head:['Institución', 'Cajas', 'Monto total $', 'Costo por caja', 'Diferencia vs VG - PIEMCA', 'Ahorro si esas cajas se hicieran en VG'], money:[2, 3, 4, 5], hlRows:lista.map((x, i) => x.vg ? i : -1).filter(i => i >= 0),
-      rows:lista.map(x => [x.n, x.c, x.m, Math.round(x.pc * 100) / 100, x.vg ? '' : Math.round((x.pc - pcV) * 100) / 100, x.vg ? '' : Math.round((x.pc - pcV) * x.c * 100) / 100]),
-      foot:['Total', cV + cE, mV + mE, '', '', Math.round(ext.reduce((t, x) => t + (x.pc - pcV) * x.c, 0) * 100) / 100]
+      head:['Si las cajas se hubieran enviado a…', 'Cajas que esteriliza hoy', 'Costo por caja', 'Costo de las ' + rvFmt(o.cV) + ' cajas de VG', 'Equivale a'], money:[2, 3],
+      rows:o.esc.map(e => [e.x.n, e.x.c, Math.round(e.x.pc * 100) / 100, Math.round(e.costo * 100) / 100, bvPctTxt(o.optim ? e.costo / o.optim * 100 : null)]),
+      foot:['Media ponderada de las clínicas', o.cE, Math.round(o.pcE * 100) / 100, Math.round(o.optim * 100) / 100, '100%']
     },
-    nota:'Ahorro total = (costo medio de otras clínicas − costo por caja de VG - PIEMCA) × cajas esterilizadas en VG - PIEMCA. La última columna muestra cuánto se habría ahorrado si las cajas de cada clínica se hubieran esterilizado en la oficina.',
+    nota:'En VG - PIEMCA se esterilizaron ' + rvFmt(o.cV) + ' cajas que, al costo medio de las clínicas (' + esUsd2(o.pcE) + ' por caja), habrían costado ' + esUsd(o.optim) + '. Las cajas de VG - PIEMCA se identifican porque su MONTO $ (columna H) está vacío o en 0, y aparecen con "(VG)" y costo 0.',
     detail:d.regs.filter(esEn(p))
   };
 }
-
-// Cuánto subiría el gasto si NO se esterilizara en la oficina
-function esVistaSinOficina(d, s){
-  const p = s.periodo, base = esPorInstitucion(d, p), vg = base.filter(x => x.vg), ext = base.filter(x => !x.vg && x.c > 0 && x.m > 0);
-  const cV = vg.reduce((t, x) => t + x.c, 0), mV = vg.reduce((t, x) => t + x.m, 0);
-  if(!cV) return { aviso:ES_SIN_VG };
-  const cE = ext.reduce((t, x) => t + x.c, 0), mE = ext.reduce((t, x) => t + x.m, 0);
-  if(!cE) return { aviso:'No hay esterilizaciones en otras clínicas para estimar cuánto costaría esterilizar fuera de la oficina.' };
-  const pcE = mE / cE, esc = ext.map(x => ({ x, costo:x.pc * cV, inc:x.pc * cV - mV })).sort((a, b) => a.costo - b.costo);
-  const escMedia = pcE * cV, incMedia = escMedia - mV;
-  const c = esBarrasH(esc.map(e => e.x.n), [{ label:'Aumento del gasto', data:esc.map(e => Math.round(e.inc * 100) / 100), backgroundColor:ES_CAT[0] }]);
+// Retorno de inversión: lo optimizado (cajas de VG - PIEMCA al costo medio de las clínicas) frente al costo de mantener los equipos de vapor
+function esVistaROI(d, s){
+  const p = s.periodo, enP = esEn(p);
+  if(!d.mantConectada) return { aviso:'No se pudo leer la pestaña ' + MANT_PESTANA.nombre + '. Revisa que esté publicada en la web como CSV y que el gid sea correcto.' };
+  const mant = d.mant.filter(enP);
+  if(!mant.length) return { aviso:'No hay gastos de mantenimiento registrados en ' + (p === 'todo' ? 'la pestaña ' + MANT_PESTANA.nombre : 'el año ' + p) + '. Se leen las columnas FECHA, PROCESO, EQUIPO y MONTO.' };
+  const base = esPorInstitucion(d, p), vg = base.filter(x => x.vg), ext = base.filter(x => !x.vg && x.c > 0 && x.m > 0);
+  const cV = vg.reduce((t, x) => t + x.c, 0), cE = ext.reduce((t, x) => t + x.c, 0), mE = ext.reduce((t, x) => t + x.m, 0);
+  const pcE = cE ? mE / cE : 0, optim = pcE * cV;
+  const M = mant.reduce((t, x) => t + x.monto, 0), neto = optim - M;
+  // Cubos: por año (histórico) o por mes (un año). Todos usan el mismo costo medio por caja del período para que las sumas cuadren
+  const porAnio = p === 'todo';
+  const keys = porAnio ? d.anios : [...new Set(d.regs.filter(r => r.anio === p && r.vg).map(r => r.mes).concat(mant.map(x => x.mes)))].sort((a, b) => a - b);
+  const filas = keys.map(k => {
+    const cb = d.regs.filter(r => r.vg && (porAnio ? r.anio === k : r.anio === p && r.mes === k)).reduce((t, r) => t + r.cajas, 0);
+    const mm = mant.filter(x => porAnio ? x.anio === k : x.mes === k).reduce((t, x) => t + x.monto, 0), op = cb * pcE;
+    return { lab:porAnio ? String(k) : BV_MESES[k], cb, op:Math.round(op * 100) / 100, mm:Math.round(mm * 100) / 100, neto:Math.round((op - mm) * 100) / 100, pc:cb ? Math.round(mm / cb * 100) / 100 : '' };
+  }).filter(f => f.cb || f.mm);
+  const por = (campo) => { const o = {}; mant.forEach(x => { o[x[campo]] = (o[x[campo]] || 0) + x.monto; }); return Object.entries(o).sort((a, b) => b[1] - a[1]); };
+  const txt = a => a.map(([k, v]) => k + ' ' + esUsd(v)).join(' · ');
+  const opts = esOptsUsd({ legend:true });
+  const cfg = { type:'bar', data:{ labels:filas.map(f => f.lab), datasets:[
+    { label:'Optimizado', data:filas.map(f => f.op), backgroundColor:ES_CAT[1], borderRadius:4, borderSkipped:'bottom', maxBarThickness:36, datalabels:esLblUsd },
+    { label:'Mantenimiento', data:filas.map(f => f.mm), backgroundColor:ES_CAT[0], borderRadius:4, borderSkipped:'bottom', maxBarThickness:36, datalabels:esLblUsd } ] }, options:opts };
+  const recup = M ? optim / M : null;
   return {
-    id:'sinoficina', file:'Esterilizacion_si_no_se_esteriliza_en_oficina_' + (p === 'todo' ? 'historico' : p),
-    title:'Si no se esteriliza en la oficina · ' + esPer(p), sub:'Cuánto subiría el gasto si las cajas de VG - PIEMCA se esterilizaran en las clínicas',
+    id:'roi', file:'Esterilizacion_retorno_' + (p === 'todo' ? 'historico' : p),
+    title:'Retorno de inversión · ' + esPer(p), sub:'Lo optimizado en VG - PIEMCA frente al costo de mantener los equipos de vapor',
     kpis:[
-      { l:'Cajas esterilizadas en VG - PIEMCA', v:rvFmt(cV) },
-      { l:'Gasto actual en oficina', v:esUsd(mV) },
-      { l:'Gasto si fueran a clínicas (media)', v:esUsd(escMedia) },
-      { l:'Aumento estimado', v:esUsd(incMedia), cls:incMedia > 0 ? 'dash-bad' : 'dash-good' },
-      { l:'Rango de aumento', v:esUsd(esc[0].inc) + ' – ' + esUsd(esc[esc.length - 1].inc) }
+      { l:'Cajas en VG - PIEMCA', v:rvFmt(cV) },
+      { l:'Optimizado', v:esUsd(optim) },
+      { l:'Mantenimiento', v:esUsd(M) },
+      { l:'Ganancia neta', v:(neto < 0 ? '-' : '') + esUsd(Math.abs(neto)), cls:neto >= 0 ? 'dash-good' : 'dash-bad' },
+      { l:'Mantenimiento por caja', v:cV ? esUsd2(M / cV) : '—' },
+      { l:'Cubre el mantenimiento', v:recup === null ? '—' : recup.toFixed(1).replace('.', ',') + ' veces', cls:recup !== null && recup >= 1 ? 'dash-good' : 'dash-bad' }
     ],
-    charts:[{ h:esAltoH(Math.max(esc.length, 4), 1), pdfH:Math.min(320, 40 + esc.length * 24), cfg:c }],
+    charts:[{ h:320, pdfH:260, cfg:cfg }],
     table:{
-      head:['Si se esterilizaran en…', 'Cajas que esteriliza hoy', 'Costo por caja', 'Costo de las ' + rvFmt(cV) + ' cajas de VG', 'Aumento del gasto', 'Aumento %'], money:[2, 3, 4],
-      rows:esc.map(e => [e.x.n, e.x.c, Math.round(e.x.pc * 100) / 100, Math.round(e.costo * 100) / 100, Math.round(e.inc * 100) / 100, mV ? bvPctTxt(e.inc / mV * 100) : '—']),
-      foot:['Media de las clínicas', cE, Math.round(pcE * 100) / 100, Math.round(escMedia * 100) / 100, Math.round(incMedia * 100) / 100, mV ? bvPctTxt(incMedia / mV * 100) : '—']
+      head:[porAnio ? 'Año' : 'Mes', 'Cajas en VG - PIEMCA', 'Optimizado', 'Mantenimiento', 'Ganancia neta', 'Mantenimiento por caja'], money:[2, 3, 4, 5],
+      rows:filas.map(f => [f.lab, f.cb, f.op, f.mm, f.neto, f.pc]),
+      foot:['Total', cV, Math.round(optim * 100) / 100, Math.round(M * 100) / 100, Math.round(neto * 100) / 100, cV ? Math.round(M / cV * 100) / 100 : '']
     },
-    nota:'Estimación: cajas de VG - PIEMCA × costo individual por caja de cada clínica (y × la media ponderada de todas). No distingue de qué clínica es cada caja de la oficina.',
-    detail:d.regs.filter(esEn(p))
+    nota:'Mantenimiento por proceso: ' + txt(por('proceso')) + '. Por equipo: ' + txt(por('equipo')) + '. Todo el gasto suma (preventivo, reparación y repuesto) porque es parte de mantener los equipos activos; no se incluye el costo de compra. Lo optimizado es lo que habrían costado las ' + rvFmt(cV) + ' cajas de VG - PIEMCA al costo medio de las clínicas (' + (cE ? esUsd2(pcE) : '—') + ' por caja).' + (cV ? '' : ' Todavía no hay cajas en VG - PIEMCA en este período, por eso lo optimizado es $0.'),
+    detail:d.regs.filter(enP)
   };
 }
-const ES_VISTAS = { cierre:esVistaCierre, mensual:esVistaMensual, tipo:esVistaTipo, anios:esVistaAnios, instituciones:esVistaInstituciones, costocaja:esVistaCostoCaja, tipocx:esVistaTipoCx, vg:esVistaVG, sinoficina:esVistaSinOficina };
+const ES_VISTAS = { cierre:esVistaCierre, mensual:esVistaMensual, tipo:esVistaTipo, anios:esVistaAnios, instituciones:esVistaInstituciones, costocaja:esVistaCostoCaja, tipocx:esVistaTipoCx, optimizacion:esVistaOptimizacion, roi:esVistaROI };
 function esRender(id){ return (rows, el, linea) => vizRender(VIZ_ES, id, rows, el, linea); }
 const VIZ_ES = {
   clave:'es', nombre:'ESTERILIZACIÓN', parse:esParse, vistas:ES_VISTAS, sel:esSel,
   estado:() => rvState.es || (rvState.es = {}),
-  ctrl:{ cierre:['anio', 'mes'], mensual:['anio'], tipo:['anio'], anios:[], instituciones:['periodo'], costocaja:['periodo'], tipocx:['periodo'], vg:['periodo'], sinoficina:['periodo'] },
-  pdf:['cierre', 'mensual', 'tipo', 'anios', 'instituciones', 'costocaja', 'tipocx', 'vg', 'sinoficina'],
+  ctrl:{ cierre:['anio', 'mes'], mensual:['anio'], tipo:['anio'], anios:[], instituciones:['periodo'], costocaja:['periodo'], tipocx:['periodo'], optimizacion:['periodo'], roi:['periodo'] },
+  pdf:['cierre', 'mensual', 'tipo', 'anios', 'instituciones', 'costocaja', 'tipocx', 'optimizacion', 'roi'],
   maxFilas:20,
   pdfSel:s => Object.assign({}, s, { periodo:'todo' }),
   cierreTxt:(d, s) => BV_MESES[s.mes] + ' ' + s.anio,
