@@ -3309,7 +3309,7 @@ function esVistaAnios(d, s){
       rows:an.map((a, i) => [String(a)].concat(matriz.map(f => f[i]), [tot[i], act[i], prom[i], i && tot[i - 1] ? bvPctTxt(bvVar(tot[i], tot[i - 1])) : '—']).map((c, k, arr) => c)),
       foot:['Total'].concat(matriz.map(f => f.reduce((a, b) => a + b, 0)), [total, totAct, Math.round(total / totAct), ''])
     },
-    nota:'El promedio mensual se calcula sobre los meses en que hubo gasto, sin decimales.',
+    nota:'El promedio mensual se calcula sobre los meses en que hubo gasto.',
     detail:d.regs
   };
 }
@@ -3349,7 +3349,7 @@ function esVistaInstituciones(d, s){
       rows:lista.map((x, i) => [i + 1, x.n].concat(ms.map(m => x.por[m.key] || ''), [x.tot, pct(x.tot), x.cajas, x.hist])),
       foot:['', 'Total'].concat(ms.map(m => lista.reduce((t, x) => t + (x.por[m.key] || 0), 0) || ''), [T, T ? '100%' : '—', lista.reduce((t, x) => t + x.cajas, 0), lista.reduce((t, x) => t + x.hist, 0)])
     },
-    nota:'Los 10 primeros están resaltados en el cuadro (y en naranja cualquier registro de VG - PIEMCA). El porcentaje es la parte de cada institución en el total del período.',
+    nota:'Los 10 primeros están resaltados en el cuadro. El porcentaje es la parte de cada institución en el total del período.',
     detail:d.regs.filter(en)
   };
 }
@@ -3376,8 +3376,8 @@ function esVistaCostoCaja(d, s){
       { l:'Costo medio por caja', v:media === null ? '—' : esUsd2(media) },
       { l:'Cajas esterilizadas', v:rvFmt(C) },
       { l:'Gasto total', v:esUsd(M) },
-      { l:'Más barata', v:barato ? barato.n + ' · ' + esUsd2(barato.pc) : '—' },
-      { l:'Más cara', v:caro ? caro.n + ' · ' + esUsd2(caro.pc) : '—' }
+      { l:'Más económica', v:barato ? barato.n + ' · ' + esUsd2(barato.pc) : '—' },
+      { l:'Más costosa', v:caro ? caro.n + ' · ' + esUsd2(caro.pc) : '—' }
     ],
     charts:[{ h:esAltoH(Math.max(top.length, 4), 1), pdfH:Math.min(320, 40 + top.length * 24), cfg:c }],
     table:{
@@ -3385,7 +3385,7 @@ function esVistaCostoCaja(d, s){
       rows:lista.map((x, i) => [i + 1, x.n, x.c, x.m, x.pc === null ? '' : Math.round(x.pc * 100) / 100, x.pc === null || media === null ? '—' : bvPctTxt((x.pc - media) / media * 100)]),
       foot:['', 'Total', C, M, media === null ? '' : Math.round(media * 100) / 100, '']
     },
-    nota:'Costo por caja = monto en $ de la institución ÷ cajas esterilizadas. ' + porM.filter(x => x.pc !== null).map(x => x.m.label + ': ' + esUsd2(x.pc) + ' por caja').join(' · ') + '. Los registros de VG - PIEMCA salen en naranja.',
+    nota:'Costo por Caja = Monto en $ de la institución ÷ Cajas esterilizadas. ' + porM.filter(x => x.pc !== null).map(x => x.m.label + ': ' + esUsd2(x.pc) + ' por caja').join(' · '),
     detail:d.regs.filter(esEn(p))
   };
 }
@@ -3446,7 +3446,7 @@ function esVistaOptimizacion(d, s){
       rows:o.esc.map(e => [e.x.n, e.x.c, Math.round(e.x.pc * 100) / 100, Math.round(e.costo * 100) / 100, bvPctTxt(o.optim ? e.costo / o.optim * 100 : null)]),
       foot:['Media ponderada de las clínicas', o.cE, Math.round(o.pcE * 100) / 100, Math.round(o.optim * 100) / 100, '100%']
     },
-    nota:'En VG - PIEMCA se esterilizaron ' + rvFmt(o.cV) + ' cajas que, al costo medio de las clínicas (' + esUsd2(o.pcE) + ' por caja), habrían costado ' + esUsd(o.optim) + '. Las cajas de VG - PIEMCA se identifican porque su MONTO $ (columna H) está vacío o en 0, y aparecen con "(VG)" y costo 0.',
+    nota:'En VG - PIEMCA se esterilizaron ' + rvFmt(o.cV) + ' cajas que, al costo medio de las clínicas (' + esUsd2(o.pcE) + ' por caja), representa un total de ' + esUsd(o.optim) + '.',
     detail:d.regs.filter(esEn(p))
   };
 }
@@ -3492,8 +3492,7 @@ function esVistaROI(d, s){
       rows:filas.map(f => [f.lab, f.cb, f.op, f.mm, f.neto, f.pc]),
       foot:['Total', cV, Math.round(optim * 100) / 100, Math.round(M * 100) / 100, Math.round(neto * 100) / 100, cV ? Math.round(M / cV * 100) / 100 : '']
     },
-    nota:'Mantenimiento por proceso: ' + txt(por('proceso')) + '. Por equipo: ' + txt(por('equipo')) + '. Todo el gasto suma (preventivo, reparación y repuesto) porque es parte de mantener los equipos activos; no se incluye el costo de compra. Lo optimizado es lo que habrían costado las ' + rvFmt(cV) + ' cajas de VG - PIEMCA al costo medio de las clínicas (' + (cE ? esUsd2(pcE) : '—') + ' por caja).' + (cV ? '' : ' Todavía no hay cajas en VG - PIEMCA en este período, por eso lo optimizado es $0.'),
-    detail:d.regs.filter(enP)
+    nota:'Mantenimiento por proceso: ' + txt(por('proceso')) + '.
   };
 }
 const ES_VISTAS = { cierre:esVistaCierre, mensual:esVistaMensual, tipo:esVistaTipo, anios:esVistaAnios, instituciones:esVistaInstituciones, costocaja:esVistaCostoCaja, tipocx:esVistaTipoCx, optimizacion:esVistaOptimizacion, roi:esVistaROI };
