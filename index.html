@@ -2153,7 +2153,6 @@ function vizRender(cfg, id, rows, el, linea){
       ${bvKpiHtml(v.kpis)}
       <div class="rv-card">
         <div class="rv-card-top"><div><h3>${rvEsc(v.title)}</h3><p>${rvEsc(v.sub)}</p></div></div>
-        ${v.nota ? `<div class="rv-banner">${rvEsc(v.nota)}</div>` : ''}
         <div class="rv-chart-grid">${v.charts.map((c, i) => `<div class="rv-chart-box" style="height:${c.h}px${c.full ? ';grid-column:1/-1' : ''}"><canvas id="bvCv${i}" role="img" aria-label="${rvEsc(v.title)}"></canvas></div>`).join('')}</div>
       </div>
       <div class="rv-card">
@@ -2251,12 +2250,11 @@ function vizReporteHtml(cfg, d, s){
       t.rows = t.rows.slice(0, MAX_FILAS).concat([t.head.map((_, k) => k === 1 ? '… y ' + resto + ' más (ver Excel)' : '')]);
     }
     const hTabla = 30 + (t.rows.length + (t.foot ? 1 : 0)) * 21 + 24;
-    const hFijo = 110 + (n === 1 ? 80 : 0) + (v.nota ? 40 : 0);
+    const hFijo = 110 + (n === 1 ? 80 : 0);
     const aparte = hFijo + hCharts + hTabla > ALTO;
     const tabla = `<div class="rvp-tbl${aparte ? ' rvp-newpage' : ''}">${aparte ? `<h3>${n}. ${rvEsc(v.title)} · cuadro de datos</h3>` : ''}${bvTablaHtml(t)}</div>`;
     return `<section class="rvp-sec"><div class="rvp-main"><h2>${n}. ${rvEsc(v.title)}</h2><p class="rvp-sub">${rvEsc(v.sub)}</p>
       <div class="rvp-kpis">${v.kpis.map(k => `<div class="rvp-kpi"><b>${rvEsc(k.l)}</b><span>${rvEsc(k.v)}</span></div>`).join('')}</div>
-      ${v.nota ? `<p class="rvp-note">${rvEsc(v.nota)}</p>` : ''}
       <div class="rvp-charts">${imgs}</div></div>${tabla}</section>`;
   }).join('');
   return `<div class="rvp-head"><img src="logo-piemca.png" alt="PIEMCA"><div><h1>${rvEsc(cfg.nombre)} · Cierre de ${rvEsc(cfg.cierreTxt(d, s))}</h1>
@@ -3072,6 +3070,9 @@ const esUsd = n => '$' + Number(n || 0).toLocaleString('es-ES', { useGrouping:'a
 const esUsd2 = n => '$' + rvUsd2(n || 0);
 const esSum = (regs, k) => regs.reduce((t, r) => t + (r[k || 'monto'] || 0), 0);
 const esLblUsd = Object.assign({}, bvLabelEnd, { formatter:v => v ? esUsd(v) : '' });
+// Igual que esLblUsd pero muestra también los ceros: "$0" en gris tenue (para que un mes sin gasto no parezca un dato faltante)
+const ES_GRIS0 = '#9AA5B1';
+const esLblUsd0 = Object.assign({}, esLblUsd, { formatter:v => esUsd(v || 0), color:c => (Number(c.dataset.data[c.dataIndex]) || 0) === 0 ? ES_GRIS0 : BV.ink });
 const esEsVG = r => !!r.vg;
 const esTxtVG = t => { const k = bvNorm(t); return k.includes('vg') || k.includes('piemca'); };
 
@@ -3215,8 +3216,8 @@ function esVistaCierre(d, s){
       { h:320, half:true, pdfH:250, cfg:{ type:'doughnut', plugins:[bvCenterPlugin], data:{ labels:d.metodos.map((m, i) => m.label + ' · ' + esUsd(mC[i]) + ' (' + bvShare(mC[i], tC) + ')'),
         datasets:[{ data:mC, backgroundColor:d.metodos.map(m => m.color), borderColor:BV.surface, borderWidth:3, hoverOffset:6 }] }, options:po } },
       { h:320, half:true, pdfH:250, cfg:{ type:'bar', data:{ labels:d.metodos.map(m => m.label), datasets:[
-        { label:BV_MES3[prev.mes] + ' ' + prev.anio, data:mP, backgroundColor:BV.muted, borderRadius:4, borderSkipped:'bottom', maxBarThickness:60, datalabels:esLblUsd },
-        { label:BV_MES3[s.mes] + ' ' + s.anio, data:mC, backgroundColor:d.metodos.map(m => m.color), borderRadius:4, borderSkipped:'bottom', maxBarThickness:60, datalabels:esLblUsd }] }, options:esOptsUsd({ legend:true }) } }
+        { label:BV_MES3[prev.mes] + ' ' + prev.anio, data:mP, backgroundColor:BV.muted, borderRadius:4, borderSkipped:'bottom', maxBarThickness:60, minBarLength:2, datalabels:esLblUsd0 },
+        { label:BV_MES3[s.mes] + ' ' + s.anio, data:mC, backgroundColor:d.metodos.map((m, i) => mC[i] ? m.color : BV.muted), borderRadius:4, borderSkipped:'bottom', maxBarThickness:60, minBarLength:2, datalabels:esLblUsd0 }] }, options:esOptsUsd({ legend:true }) } }
     ],
     table:{ head:['Institución', cols[0].label, cols[1].label, 'Variación', cols[2].label], rows, grp:t.grp, money:[1, 2, 4], foot:['Total', tP || '', tC || '', bvPctTxt(v), tA || ''] },
     detail:d.regs.filter(fC)
