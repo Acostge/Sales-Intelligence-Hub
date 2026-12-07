@@ -6410,19 +6410,19 @@ function autRender(){
 });
 
 // Transportistas (Base de Datos, columnas TRANSPORTISTA y VEHÍCULO): al elegir al chofer se trae su vehículo; el campo sigue editable
-let autTransp = [], autTranspCargado = false, autVehAuto = '';
+let autTransp = [], autTranspCargado = false, autVehAuto = '', autCedAuto = '';
 function autCargarTransportistas(){
   if(autTranspCargado) return;
   autTranspCargado = true;
   Papa.parse(rvUrl(MANT_PESTANA.gid), { download:true, skipEmptyLines:true,
     complete:res => {
-      const rows = res.data; let h = -1, iT = -1, iV = -1;
+      const rows = res.data; let h = -1, iT = -1, iV = -1, iC = -1;
       for(let i = 0; i < Math.min(rows.length, 15) && h < 0; i++){
         const n = rows[i].map(bvNorm), a = n.findIndex(x => x === 'transportista');
-        if(a >= 0){ h = i; iT = a; iV = n.findIndex((x, k) => k > a && x.startsWith('vehiculo')); }
+        if(a >= 0){ h = i; iT = a; iV = n.findIndex((x, k) => k > a && x.startsWith('vehiculo')); iC = n.findIndex((x, k) => k > a && x.startsWith('cedula')); }
       }
       if(h < 0 || iV < 0){ autTranspCargado = false; return; }
-      autTransp = rows.slice(h + 1).map(r => ({ nombre:String(r[iT] || '').trim(), vehiculo:String(r[iV] || '').trim() })).filter(t => t.nombre);
+      autTransp = rows.slice(h + 1).map(r => ({ nombre:String(r[iT] || '').trim(), vehiculo:String(r[iV] || '').trim(), cedula:iC >= 0 ? String(r[iC] || '').trim() : '' })).filter(t => t.nombre);
       document.getElementById('autChoferList').innerHTML = autTransp.map(t => '<option value="' + rvEsc(t.nombre) + '"></option>').join('');
       autVehiculoDeChofer();
     },
@@ -6436,6 +6436,9 @@ function autVehiculoDeChofer(){
   const veh = document.getElementById('autVehiculo');
   // Solo se rellena si el vehículo está vacío o es el que se trajo automáticamente (no pisa lo que escribas a mano)
   if(t && t.vehiculo && (!veh.value.trim() || veh.value === autVehAuto)){ veh.value = t.vehiculo; autVehAuto = t.vehiculo; autRender(); }
+  // Igual con la cédula: solo si está vacía o es la que se trajo automáticamente
+  const ced = document.getElementById('autCedula');
+  if(t && t.cedula && (!ced.value.trim() || ced.value === autCedAuto)){ ced.value = t.cedula; autCedAuto = t.cedula; autRender(); }
 }
 document.getElementById('autChofer').addEventListener('input', autVehiculoDeChofer);
 document.getElementById('autChofer').addEventListener('change', autVehiculoDeChofer);
@@ -6448,7 +6451,7 @@ document.getElementById('autBtnNuevo').onclick = () => {
   document.getElementById('autOrigen').value = 'CARACAS';
   document.getElementById('autAlmacenista').value = 'Marcelo Rivera';
   document.getElementById('autFechaEx').value = autHoy();
-  autVehAuto = '';
+  autVehAuto = ''; autCedAuto = '';
   autRender();
 };
 document.getElementById('autBtnImprimir').onclick = () => {
