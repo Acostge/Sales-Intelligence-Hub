@@ -1452,7 +1452,10 @@
         <h4>Vehículo</h4>
         <div class="field"><label>Vehículo autorizado (marca, modelo, color y placa)</label><input type="text" id="autVehiculo" placeholder="Ej: Toyota Hilux, blanca, placa AB123CD"></div>
         <h4>Expedición</h4>
-        <div class="field"><label>Fecha en que se expide</label><input type="date" id="autFechaEx"></div>
+        <div class="aut-par">
+          <div class="field"><label>Almacenista (quien emite)</label><input type="text" id="autAlmacenista" value="Marcelo Rivera" placeholder="Nombre y apellido"></div>
+          <div class="field"><label>Fecha en que se expide</label><input type="date" id="autFechaEx"></div>
+        </div>
         <button type="button" class="btn-solid nd-btn-print" id="autBtnImprimir" style="margin:8px 0 0;width:100%;">🖨️ Imprimir Autorización</button>
       </div>
     </div>
@@ -1474,7 +1477,7 @@
       <p class="aut-p" style="margin-top:34px;">Autorización que se expide a solicitud de la parte interesada en la ciudad de Caracas, <span id="autExpideOut"></span>.</p>
       <div class="aut-firmas">
         <div><div class="aut-linea"></div><b>Licdo. Germán Acosta</b><br>Coordinador Quirúrgico<br>Nivel Nacional</div>
-        <div><div class="aut-linea"></div><b>Marcelo Rivera</b><br>Almacenista<br>Caracas</div>
+        <div><div class="aut-linea"></div><b id="autAlmacenistaOut">Marcelo Rivera</b><br>Almacenista<br>Caracas</div>
       </div>
       <div class="nd-foot-address" style="margin-top:auto;">
         <span>Avenida Principal de Los Chorros con 7ma. Avenida. Quinta Villa García Nro. 57-A.<br>Urb. Los Chorros. Municipio Sucre – Edo. Miranda. Telf.: 0412-385.38.31</span>
@@ -6383,6 +6386,7 @@ function autRender(){
   const g = id => (document.getElementById(id).value || '').trim();
   const poner = (id, html) => { document.getElementById(id).innerHTML = html; };
   poner('autChoferOut', autVal('autChofer', true));
+  document.getElementById('autAlmacenistaOut').textContent = g('autAlmacenista') || '\u00A0';
   poner('autCedulaOut', autVal('autCedula').replace('class="aut-v"', 'class="aut-v nb"'));
   poner('autOrigenOut', autVal('autOrigen'));
   poner('autDestinoOut', autVal('autDestino'));
@@ -6400,7 +6404,7 @@ function autRender(){
   const e = autFechaDe(g('autFechaEx')) || autFechaDe(autHoy()), d = e.getDate();
   poner('autExpideOut', (d === 1 ? 'al primer (01) día' : 'a los ' + AUT_NUM[d] + ' (' + String(d).padStart(2, '0') + ') días') + ' del mes de ' + AUT_MESES[e.getMonth()] + ' de ' + e.getFullYear());
 }
-['autChofer','autCedula','autOrigen','autDestino','autFechaCx','autCentro','autMedico','autPaciente','autCedulaPac','autVehiculo','autFechaEx'].forEach(id => {
+['autChofer','autCedula','autOrigen','autDestino','autFechaCx','autCentro','autMedico','autPaciente','autCedulaPac','autVehiculo','autAlmacenista','autFechaEx'].forEach(id => {
   const el = document.getElementById(id);
   el.addEventListener('input', autRender); el.addEventListener('change', autRender);
 });
@@ -6442,6 +6446,7 @@ document.getElementById('autBtnNuevo').onclick = () => {
   if(ids.some(id => document.getElementById(id).value.trim()) && !confirm('¿Iniciar una autorización nueva? Se borrarán los datos actuales.')) return;
   ids.forEach(id => { document.getElementById(id).value = ''; });
   document.getElementById('autOrigen').value = 'Caracas';
+  document.getElementById('autAlmacenista').value = 'Marcelo Rivera';
   document.getElementById('autFechaEx').value = autHoy();
   autVehAuto = '';
   autRender();
