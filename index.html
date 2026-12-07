@@ -1430,7 +1430,7 @@
       <div class="aut-form">
         <h4>Quien traslada</h4>
         <div class="aut-par">
-          <div class="field"><label>Chofer / Autorizado</label><input type="text" id="autChofer" placeholder="Nombre y apellido"></div>
+          <div class="field"><label>Chofer / Autorizado</label><input type="text" id="autChofer" list="autChoferList" placeholder="Escribe o selecciona..." autocomplete="off"><datalist id="autChoferList"></datalist></div>
           <div class="field"><label>Cédula de identidad</label><input type="text" id="autCedula" placeholder="Ej: V-12.345.678"></div>
         </div>
         <div class="aut-par">
@@ -6327,7 +6327,7 @@ oldTabClick.forEach(tab => {
     if(va) va.classList.toggle('hidden', v !== 'acta');
     const vt = document.getElementById('viewAutorizacion');
     if(vt) vt.classList.toggle('hidden', v !== 'autorizacion');
-    if(v === 'autorizacion'){ autRender(); ndFit(); }
+    if(v === 'autorizacion'){ autCargarTransportistas(); autRender(); ndFit(); }
 
     if(v === 'despachos'){ ndProximoNumero(); renderNdSheet(); }
     if(v === 'acta'){ renderActaSheet(); }
@@ -6402,6 +6402,38 @@ function autRender(){
   const el = document.getElementById(id);
   el.addEventListener('input', autRender); el.addEventListener('change', autRender);
 });
+
+// Transportistas (Base de Datos, columnas TRANSPORTISTA y VEHÍCULO): al elegir al chofer se trae su vehículo; el campo sigue editable
+let autTransp = [], autTranspCargado = false, autVehAuto = '';
+function autCargarTransportistas(){
+  if(autTranspCargado) return;
+  autTranspCargado = true;
+  Papa.parse(rvUrl(MANT_PESTANA.gid), { download:true, skipEmptyLines:true,
+    complete:res => {
+      const rows = res.data; let h = -1, iT = -1, iV = -1;
+      for(let i = 0; i < Math.min(rows.length, 15) && h < 0; i++){
+        const n = rows[i].map(bvNorm), a = n.findIndex(x => x === 'transportista');
+        if(a >= 0){ h = i; iT = a; iV = n.findIndex((x, k) => k > a && x.startsWith('vehiculo')); }
+      }
+      if(h < 0 || iV < 0){ autTranspCargado = false; return; }
+      autTransp = rows.slice(h + 1).map(r => ({ nombre:String(r[iT] || '').trim(), vehiculo:String(r[iV] || '').trim() })).filter(t => t.nombre);
+      document.getElementById('autChoferList').innerHTML = autTransp.map(t => '<option value="' + rvEsc(t.nombre) + '"></option>').join('');
+      autVehiculoDeChofer();
+    },
+    error:() => { autTranspCargado = false; }
+  });
+}
+function autVehiculoDeChofer(){
+  const n = ndNormTxt(document.getElementById('autChofer').value);
+  if(!n) return;
+  const t = autTransp.find(x => ndNormTxt(x.nombre) === n);
+  const veh = document.getElementById('autVehiculo');
+  // Solo se rellena si el vehículo está vacío o es el que se trajo automáticamente (no pisa lo que escribas a mano)
+  if(t && t.vehiculo && (!veh.value.trim() || veh.value === autVehAuto)){ veh.value = t.vehiculo; autVehAuto = t.vehiculo; autRender(); }
+}
+document.getElementById('autChofer').addEventListener('input', autVehiculoDeChofer);
+document.getElementById('autChofer').addEventListener('change', autVehiculoDeChofer);
+autCargarTransportistas();
 document.getElementById('autFechaEx').value = autHoy();
 document.getElementById('autBtnNuevo').onclick = () => {
   const ids = ['autChofer','autCedula','autDestino','autFechaCx','autCentro','autMedico','autPaciente','autCedulaPac','autVehiculo'];
@@ -6409,6 +6441,7 @@ document.getElementById('autBtnNuevo').onclick = () => {
   ids.forEach(id => { document.getElementById(id).value = ''; });
   document.getElementById('autOrigen').value = 'Caracas';
   document.getElementById('autFechaEx').value = autHoy();
+  autVehAuto = '';
   autRender();
 };
 document.getElementById('autBtnImprimir').onclick = () => {
