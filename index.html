@@ -897,7 +897,7 @@
   .aut-form .aut-par{display:grid;grid-template-columns:1fr 1fr;gap:11px;}
   .aut-form h4{margin:6px 0 -2px;font-size:11px;letter-spacing:.7px;text-transform:uppercase;color:var(--navy);border-bottom:1px solid var(--gray-line);padding-bottom:4px;}
   .aut-sheet .aut-head{display:flex;justify-content:space-between;align-items:flex-start;}
-  .aut-sheet .aut-sacs{height:36px;width:auto;object-fit:contain;}
+  .aut-sheet .aut-sacs{height:52px;width:auto;object-fit:contain;}
   .aut-sheet .aut-logo{height:62px;width:auto;align-self:flex-start;display:block;}
   .aut-sheet .aut-titulo{text-align:center;font-size:17px;font-weight:800;letter-spacing:.8px;margin:30px 0 26px;color:#111;}
   .aut-sheet .aut-p{font-size:12.5px;line-height:1.7;text-align:justify;margin:0 0 18px;text-indent:11mm;}
@@ -1436,7 +1436,7 @@
           <div class="field"><label>Cédula de identidad</label><input type="text" id="autCedula" placeholder="Ej: V-12.345.678"></div>
         </div>
         <div class="aut-par">
-          <div class="field"><label>Ciudad de origen</label><input type="text" id="autOrigen" value="Caracas"></div>
+          <div class="field"><label>Ciudad de origen</label><input type="text" id="autOrigen" value="CARACAS"></div>
           <div class="field"><label>Ciudad de destino</label><input type="text" id="autDestino" placeholder="Ej: Barquisimeto, estado Lara"></div>
         </div>
         <h4>Datos de la cirugía</h4>
@@ -6445,7 +6445,7 @@ document.getElementById('autBtnNuevo').onclick = () => {
   const ids = ['autChofer','autCedula','autDestino','autFechaCx','autCentro','autMedico','autPaciente','autCedulaPac','autVehiculo'];
   if(ids.some(id => document.getElementById(id).value.trim()) && !confirm('¿Iniciar una autorización nueva? Se borrarán los datos actuales.')) return;
   ids.forEach(id => { document.getElementById(id).value = ''; });
-  document.getElementById('autOrigen').value = 'Caracas';
+  document.getElementById('autOrigen').value = 'CARACAS';
   document.getElementById('autAlmacenista').value = 'Marcelo Rivera';
   document.getElementById('autFechaEx').value = autHoy();
   autVehAuto = '';
