@@ -1272,7 +1272,7 @@
         <div class="field"><label>Proveedor</label>
           <select id="pedProveedor"><option value="">Selecciona...</option></select>
         </div>
-        <div class="field"><label>Contacto</label><input type="text" id="pedContacto"></div>
+        <div class="field"><label>Contacto</label><input type="text" id="pedContacto" list="pedContactoList" autocomplete="off"><datalist id="pedContactoList"></datalist></div>
         <div class="field"><label>Autorizado por</label><input type="text" id="pedAutorizado"></div>
         <button class="btn btn-solid pt-print" id="pedPrint">🖨️ Generar / Imprimir Pedido</button>
       </div>
@@ -1577,13 +1577,14 @@
 <script>
 /* ============ CONFIGURACIÓN Y CONSTANTES ============ */
 const SHEET_CSV_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vQs2BBekIq1DlaDZ8cDU8u_RMo_bGnJ-EewEkz4Eg64KXsmGnmYRp-wSbzJPgS_sFPZ1h1bF11-FEwi/pub?gid=0&single=true&output=csv";
-const PROVEEDORES_CSV_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vQs2BBekIq1DlaDZ8cDU8u_RMo_bGnJ-EewEkz4Eg64KXsmGnmYRp-wSbzJPgS_sFPZ1h1bF11-FEwi/pub?gid=1064159766&single=true&output=csv";
+// Datos de proveedores (para Pedidos): pestaña "Base de Datos", columnas U Proveedor · V Dirección · W Teléfono · X Email · Y Contacto Proveedor
+const PROVEEDORES_CSV_URL = SHEET_CSV_URL.replace(/gid=\d+/, 'gid=1009912933');
 const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxTp_po4-RfWdqs45rBGb1wejmcnoBPmpLKknaKxj_tTcP_HIGqK_3oTEcvZe8IuVLySg/exec";
 const APPS_SCRIPT_SECRET = "*Ga1591*";
 
 const PREFS_KEY = 'piemca_user_preferences';
 const CACHE_SALES_KEY = 'piemca_cached_sales';
-const CACHE_PROV_KEY = 'piemca_cached_proveedores';
+const CACHE_PROV_KEY = 'piemca_cached_proveedores_bd';   // clave nueva: el formato de la caché cambió al leer desde Base de Datos
 
 /* ============ RESUMEN DE VENTAS (CIERRES DE MES) ============ */
 const RESUMEN_LINEAS = [
@@ -4599,14 +4600,13 @@ function loadProveedores(){
   if(!PROVEEDORES_CSV_URL) return;
   Papa.parse(PROVEEDORES_CSV_URL, {
     download:true,
-    header:true,
     skipEmptyLines:true,
     complete: function(results){
       try{ localStorage.setItem(CACHE_PROV_KEY, JSON.stringify(results.data)); }catch(e){}
       parseProveedores(results.data);
     },
     error: function(err){
-      console.warn("No se pudo cargar Proveedores en vivo. Intentando caché...", err);
+      console.warn("No se pudo cargar Base de Datos (proveedores) en vivo. Intentando caché...", err);
       const cached = localStorage.getItem(CACHE_PROV_KEY);
       if(cached){
         try{ parseProveedores(JSON.parse(cached)); }catch(e){}
@@ -4615,17 +4615,29 @@ function loadProveedores(){
   });
 }
 
-function parseProveedores(data){
+// Base de Datos trae varias tablas lado a lado; aquí solo se lee la de proveedores (U:Y), ubicada por sus títulos
+function parseProveedores(rows){
   providerInfo = {};
-  data.forEach(r => {
-    const nombre = (getRowValue(r,"PROVEEDOR") || "").trim();
+  const norm = t => String(t == null ? '' : t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+  let h = -1, iP = -1;
+  for(let i = 0; i < Math.min(rows.length, 15) && h < 0; i++){
+    const c = rows[i].findIndex(x => norm(x) === 'proveedor');
+    if(c >= 0 && rows[i].some((x, k) => k > c && norm(x).startsWith('direccion'))){ h = i; iP = c; }
+  }
+  if(h < 0){ console.warn('No se encontró la tabla de proveedores (títulos Proveedor / Dirección) en Base de Datos.'); buildPedidoSelectors(); return; }
+  const n = rows[h].map(norm);
+  const col = (...nombres) => n.findIndex((x, k) => k > iP && nombres.some(nm => x.startsWith(nm)));
+  const iD = col('direccion'), iT = col('telefono', 'fax'), iE = col('email', 'correo'), iC = col('contacto');
+  const g = (r, k) => k >= 0 ? String(r[k] || '').trim() : '';
+  rows.slice(h + 1).forEach(r => {
+    const nombre = g(r, iP);
     if(!nombre) return;
-    providerInfo[nombre] = {
-      direccion: (getRowValue(r,"DIRECCION") || getRowValue(r,"DIRECCIÓN") || "").trim(),
-      telefono: (getRowValue(r,"TELEFONO") || getRowValue(r,"TELÉFONO") || getRowValue(r,"FAX") || "").trim(),
-      email: (getRowValue(r,"EMAIL") || getRowValue(r,"CORREO") || "").trim(),
-      contacto: (getRowValue(r,"CONTACTO PROVEEDOR") || getRowValue(r,"CONTACTO") || "").trim()
-    };
+    const reg = { direccion:g(r, iD), telefono:g(r, iT), email:g(r, iE), contacto:g(r, iC) };
+    // Un mismo proveedor puede salir en varias filas (un contacto por fila): se guardan todas
+    if(!providerInfo[nombre]) providerInfo[nombre] = Object.assign({ contactos:[] }, reg);
+    const pi = providerInfo[nombre];
+    pi.contactos.push(reg);
+    ['direccion', 'telefono', 'email', 'contacto'].forEach(k => { if(!pi[k] && reg[k]) pi[k] = reg[k]; });
   });
   buildPedidoSelectors();
 }
@@ -5425,7 +5437,18 @@ document.getElementById('pedProveedor').addEventListener('change', e => {
   document.getElementById('pedProvTelefono').value = info.telefono || "";
   document.getElementById('pedProvEmail').value = info.email || "";
   document.getElementById('pedContacto').value = info.contacto || "";
+  document.getElementById('pedContactoList').innerHTML = (info.contactos || []).filter(c => c.contacto).map(c => '<option value="' + c.contacto.replace(/"/g, '&quot;') + '"></option>').join('');
   updatePedTotales();
+});
+// Si el proveedor tiene varios contactos, al elegir uno se trae también su teléfono y email
+document.getElementById('pedContacto').addEventListener('change', e => {
+  const info = providerInfo[document.getElementById('pedProveedor').value] || {};
+  const c = (info.contactos || []).find(x => x.contacto.toLowerCase() === e.target.value.trim().toLowerCase());
+  if(!c) return;
+  if(c.email) document.getElementById('pedProvEmail').value = c.email;
+  if(c.telefono) document.getElementById('pedProvTelefono').value = c.telefono;
+  if(c.direccion) document.getElementById('pedProvDireccion').value = c.direccion;
+  document.getElementById('pedProvEmail').dispatchEvent(new Event('input'));
 });
 
 ['pedProvDireccion','pedProvTelefono','pedProvEmail','pedContacto','pedAutorizado','pedObservaciones']
