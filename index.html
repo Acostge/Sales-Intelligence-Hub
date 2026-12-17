@@ -4318,30 +4318,76 @@ const CACHE_INV_KEY = 'piemca_cached_inv_inicial';
 let invPrecios = null;                            // null = no configurado; objeto = { CODIGO: {precio, simbolo} }
 const invClaveCodigo = c => String(c == null ? '' : c).replace(/\s+/g, '').toUpperCase();
 
+let invDiag = '';   // texto de diagnóstico de la lectura de Inv. Inicial
+const invNorm = t => String(t == null ? '' : t).normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toUpperCase();
+// Número tolerante: "$ 1.250,50", "1,250.50", "115.00", "115", "€ 12,5"
+function invParsePrecio(raw){
+  if(raw === undefined || raw === null) return null;
+  let s = String(raw).replace(/[^\d.,\-]/g,'');
+  if(!s || s === '-') return null;
+  const lp = s.lastIndexOf('.'), lc = s.lastIndexOf(',');
+  if(lp > -1 && lc > -1){            // ambos: el último es el decimal
+    s = lp > lc ? s.replace(/,/g,'') : s.replace(/\./g,'').replace(',','.');
+  } else if(lc > -1){                // solo coma
+    s = (s.match(/,/g).length > 1 || /,\d{3}$/.test(s)) ? s.replace(/,/g,'') : s.replace(',','.');
+  } else if(lp > -1){                // solo punto
+    if(s.match(/\./g).length > 1 || /\.\d{3}$/.test(s) && !/^0\./.test(s)) s = s.replace(/\./g,'');
+  }
+  const n = parseFloat(s);
+  return isNaN(n) ? null : n;
+}
+
+// filas = matriz (array de arrays). Busca la fila de títulos (con CÓDIGO) y, si no, usa las posiciones C, E, F.
 function construirInvPrecios(filas){
   invPrecios = {};
-  (filas || []).forEach(r => {
-    const clave = invClaveCodigo(getRowValue(r, "CODIGO") || getRowValue(r, "CÓDIGO"));
-    if(!clave) return;
-    const mon = (getRowValue(r, "MONEDA") || getRowValue(r, "DIVISA") || "").toString().trim().toUpperCase();
-    const precio = parsePrecio(getRowValue(r, "PRECIO"));
-    const simbolo = (mon.includes("EUR") || mon.includes("€")) ? "€" : "$";
-    // Si un código sale en varias filas, vale la primera que tenga precio
+  filas = filas || [];
+  let h = -1, cCod = 2, cPre = 4, cMon = 5;
+  for(let i = 0; i < Math.min(filas.length, 15); i++){
+    const f = (filas[i] || []).map(invNorm);
+    const ic = f.findIndex(x => x === 'CODIGO' || x === 'COD' || x === 'CODIGO DE PRODUCTO');
+    if(ic > -1){
+      h = i; cCod = ic;
+      const ip = f.findIndex(x => x.startsWith('PRECIO'));
+      const im = f.findIndex(x => x === 'MONEDA' || x === 'DIVISA');
+      if(ip > -1) cPre = ip; if(im > -1) cMon = im;
+      break;
+    }
+  }
+  let leidos = 0, conPrecio = 0;
+  for(let i = h + 1; i < filas.length; i++){
+    const r = filas[i] || [];
+    const clave = invClaveCodigo(r[cCod]);
+    if(!clave) continue;
+    leidos++;
+    const mon = invNorm(r[cMon]);
+    const raw = r[cPre];
+    const precio = invParsePrecio(raw);
+    const simbolo = (mon.includes('EUR') || mon.includes('€') || String(raw||'').includes('€')) ? '€' : '$';
+    if(precio !== null) conPrecio++;
     if(!invPrecios[clave] || (invPrecios[clave].precio === null && precio !== null)) invPrecios[clave] = { precio, simbolo };
-  });
+  }
+  invDiag = `Inv. Inicial: ${leidos} códigos leídos, ${conPrecio} con precio` + (h < 0 ? ' (sin fila de títulos: usé columnas C, E, F)' : '');
+  console.log(invDiag, filas.slice(0,3));
 }
 
 function cargarInvInicial(cb){
   if(!INV_INICIAL_GID){ invPrecios = null; cb(); return; }
   Papa.parse(rvUrl(INV_INICIAL_GID), {
-    download:true, header:true, skipEmptyLines:true,
+    download:true, header:false, skipEmptyLines:true,
     complete: res => {
-      try{ localStorage.setItem(CACHE_INV_KEY, JSON.stringify(res.data)); }catch(e){}
-      construirInvPrecios(res.data); cb();
+      const d = res.data || [];
+      const esHtml = d.length && String(d[0][0] || '').trim().startsWith('<');
+      if(esHtml || !d.length){
+        invDiag = 'Inv. Inicial: la hoja no llegó (¿no está publicada o está vacía?)';
+        try{ construirInvPrecios(JSON.parse(localStorage.getItem(CACHE_INV_KEY) || '[]')); }catch(e){ invPrecios = {}; }
+        cb(); return;
+      }
+      try{ localStorage.setItem(CACHE_INV_KEY, JSON.stringify(d)); }catch(e){}
+      construirInvPrecios(d); cb();
     },
     error: () => {
       try{ construirInvPrecios(JSON.parse(localStorage.getItem(CACHE_INV_KEY) || '[]')); }catch(e){ invPrecios = {}; }
-      console.warn('No se pudo cargar Inv. Inicial; se usa la copia local si existe.');
+      invDiag = 'Inv. Inicial: no se pudo descargar';
       cb();
     }
   });
@@ -4407,7 +4453,7 @@ function processData(rows, fields){
 
   if(invPrecios){
     const sinPrecio = rawData.filter(r => r.precio === null).length;
-    if(sinPrecio) document.getElementById('statusText').textContent += ` · ${sinPrecio} sin precio en Inv. Inicial`;
+    if(sinPrecio) document.getElementById('statusText').textContent += ` · ${sinPrecio} sin precio en Inv. Inicial`+(invDiag?` (${invDiag})`:'');
   }
 
   buildProviderPanel();
