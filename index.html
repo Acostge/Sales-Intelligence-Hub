@@ -4642,6 +4642,24 @@ function parseProveedores(rows){
   buildPedidoSelectors();
 }
 
+// Busca los datos de un proveedor aunque el nombre no esté escrito idéntico (mayúsculas, puntos, "S.p.A." / "SPA", espacios…)
+const PROV_PALABRAS_VACIAS = new Set(['s','r','l','p','a','srl','spa','sl','sa','gmbh','ag','inc','llc','ltd','co','corp','corporation','the','de','del','ca','kg','bv','international','medical','group']);
+function provNorm(t){ return String(t == null ? '' : t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim(); }
+function provClave(t){ return provNorm(t).split(' ').filter(w => w && !PROV_PALABRAS_VACIAS.has(w)).join(' '); }
+function provInfoDe(nombre){
+  if(!nombre) return null;
+  if(providerInfo[nombre]) return providerInfo[nombre];
+  const claves = Object.keys(providerInfo);
+  const n = provNorm(nombre), k = provClave(nombre);
+  let hit = claves.find(x => provNorm(x) === n) || (k && claves.find(x => provClave(x) === k));
+  if(!hit && k){
+    // Parecido: el nombre significativo de uno contiene al del otro (ej. "Lipogems" dentro de "Lipogems International S.p.A.")
+    const cand = claves.filter(x => { const kx = provClave(x); return kx && (kx.indexOf(k) >= 0 || k.indexOf(kx) >= 0); });
+    if(cand.length) hit = cand.sort((a, b) => Math.abs(provClave(a).length - k.length) - Math.abs(provClave(b).length - k.length))[0];
+  }
+  return hit ? providerInfo[hit] : null;
+}
+
 /* ============ PEDIDOS ============ */
 function buildPedidoSelectors(){
   const sel = document.getElementById('pedProveedor');
@@ -5432,7 +5450,8 @@ document.getElementById('pedEmpresa').addEventListener('change', () => {
 document.getElementById('pedRefreshNum').addEventListener('click', pedProximoNumero);
 document.getElementById('pedAddLinea').addEventListener('click', () => pedAddLinea());
 document.getElementById('pedProveedor').addEventListener('change', e => {
-  const info = providerInfo[e.target.value] || {};
+  const info = provInfoDe(e.target.value) || {};
+  if(e.target.value && !info.contactos) console.warn('Pedidos: no se encontró "' + e.target.value + '" en la tabla de proveedores de Base de Datos (columnas U:Y).');
   document.getElementById('pedProvDireccion').value = info.direccion || "";
   document.getElementById('pedProvTelefono').value = info.telefono || "";
   document.getElementById('pedProvEmail').value = info.email || "";
@@ -5442,7 +5461,7 @@ document.getElementById('pedProveedor').addEventListener('change', e => {
 });
 // Si el proveedor tiene varios contactos, al elegir uno se trae también su teléfono y email
 document.getElementById('pedContacto').addEventListener('change', e => {
-  const info = providerInfo[document.getElementById('pedProveedor').value] || {};
+  const info = provInfoDe(document.getElementById('pedProveedor').value) || {};
   const c = (info.contactos || []).find(x => x.contacto.toLowerCase() === e.target.value.trim().toLowerCase());
   if(!c) return;
   if(c.email) document.getElementById('pedProvEmail').value = c.email;
