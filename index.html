@@ -539,6 +539,24 @@
   .gc-tbl tfoot td{background:#dde9f3;font-weight:700;}
   .gc-tbl td.x{border:none;padding:0 0 0 4px;width:18px;}
   .gc-rm{border:none;background:none;color:#b33;cursor:pointer;font-size:13px;}
+  .gc-eye{border:none;background:none;color:#2a78d6;cursor:pointer;padding:0 2px;line-height:1;vertical-align:middle;}
+  .gc-eye:hover{color:#0b3b5c;}
+  .gc-modal{position:fixed;inset:0;background:rgba(15,30,45,.55);z-index:9000;display:flex;align-items:center;justify-content:center;padding:20px;}
+  .gc-modal.hidden{display:none;}
+  .gc-modal-box{background:#fff;border-radius:12px;width:min(920px,100%);max-height:92vh;overflow:auto;padding:16px 18px;box-shadow:0 12px 40px rgba(0,0,0,.3);}
+  .gc-modal-head{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px;}
+  .gc-modal-head h3{margin:0;font-size:16px;color:#0b3b5c;}
+  .gc-modal-head button{border:none;background:none;font-size:18px;cursor:pointer;color:#5B6B78;}
+  .gc-m-info{font-size:13px;color:#5B6B78;margin:8px 0;}
+  .gc-m-tbl{width:100%;border-collapse:collapse;font-size:12.5px;}
+  .gc-m-tbl th{background:#dde9f3;padding:6px 8px;text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:.4px;}
+  .gc-m-tbl td{padding:6px 8px;border-bottom:1px solid #e3e9ee;vertical-align:middle;}
+  .gc-m-tbl td.n{text-align:right;} .gc-m-tbl td.acc{white-space:nowrap;text-align:right;}
+  .gc-m-btn{display:inline-block;border:1px solid #9fb3c4;background:#fff;color:#0b3b5c;border-radius:6px;padding:4px 10px;font-size:12px;cursor:pointer;text-decoration:none;margin-left:6px;}
+  .gc-m-btn:hover{background:#eaf3fa;}
+  .gc-m-sin{font-size:12px;color:#9aa7b1;}
+  #gcModalVista{margin-top:12px;} #gcModalVista iframe{width:100%;height:60vh;border:1px solid #cfd8df;border-radius:8px;}
+  .gc-m-vh{display:flex;justify-content:space-between;align-items:center;font-size:13px;font-weight:700;margin-bottom:6px;}
   .gc-firmas{display:flex;gap:40px;margin-top:34px;font-size:10px;}
   .gc-firmas div{flex:1;border-top:1px solid #333;padding-top:4px;text-align:center;}
   @page gc{size:letter landscape;margin:8mm;}
@@ -1187,6 +1205,8 @@
     <div class="gc-bar">
       <div class="gc-field"><label>Mes</label><select id="gcMes"></select></div>
       <div class="gc-field"><label>Año</label><select id="gcAnio"></select></div>
+      <div class="gc-field" id="gcProvBox" style="display:none;min-width:200px;"><label>Proveedor</label><select id="gcProv"></select></div>
+      <div class="gc-field" style="min-width:150px;justify-content:flex-end;"><label style="text-transform:none;letter-spacing:0;font-size:12px;display:flex;gap:6px;align-items:center;height:32px;"><input type="checkbox" id="gcSoloMov" style="height:auto;width:auto;"> Solo con existencias o movimiento</label></div>
       <div class="gc-field gc-grow"><label>Razón social</label><input type="text" id="gcEmpresa"></div>
       <div class="gc-field"><label>R.I.F.</label><input type="text" id="gcRif"></div>
       <div class="gc-field gc-grow"><label>Responsable de la toma física</label><input type="text" id="gcResp"></div>
@@ -1199,6 +1219,10 @@
     </div>
     <div class="gc-aviso" id="gcAviso"></div>
     <div class="gc-scroll"><div id="gcSheet" class="gc-sheet"></div></div>
+    <div id="gcModal" class="gc-modal hidden"><div class="gc-modal-box">
+      <div class="gc-modal-head"><h3 id="gcModalTit"></h3><button type="button" id="gcModalX" title="Cerrar">✕</button></div>
+      <div id="gcModalBody"></div><div id="gcModalVista"></div>
+    </div></div>
   </div>
 
   <!-- VISTA INVENTARIO -->
@@ -4318,6 +4342,7 @@ const CACHE_INV_KEY = 'piemca_cached_inv_inicial';
 let invPrecios = null;                            // null = no configurado; objeto = { CODIGO: {precio, simbolo} }
 const invClaveCodigo = c => String(c == null ? '' : c).replace(/\s+/g, '').toUpperCase();
 
+let invFilas = null;   // filas completas de Inv. Inicial (para el Libro de Inventario)
 let invDiag = '';   // texto de diagnóstico de la lectura de Inv. Inicial
 const invNorm = t => String(t == null ? '' : t).normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toUpperCase();
 // Número tolerante: "$ 1.250,50", "1,250.50", "115.00", "115", "€ 12,5"
@@ -4353,6 +4378,16 @@ function construirInvPrecios(filas){
       break;
     }
   }
+  // columnas extra (Ítem, Proveedor, Descripción y años)
+  let cItem = 0, cProv = 1, cDesc = 3; const colAnios = {};
+  if(h > -1){
+    (filas[h] || []).forEach((x, j) => {
+      const t = invNorm(x);
+      if(t === 'ITEM') cItem = j; else if(t === 'PROVEEDOR') cProv = j; else if(t.startsWith('DESCRIPCION')) cDesc = j;
+      else if(/^\d{4}$/.test(t)) colAnios[t] = j;
+    });
+  } else { for(let k = 0; k < 8; k++) colAnios[String(2019 + k)] = 6 + k; }
+  invFilas = [];
   let leidos = 0, conPrecio = 0;
   for(let i = h + 1; i < filas.length; i++){
     const r = filas[i] || [];
@@ -4364,10 +4399,14 @@ function construirInvPrecios(filas){
     const precio = invParsePrecio(raw);
     const simbolo = (mon.includes('EUR') || mon.includes('€') || String(raw||'').includes('€')) ? '€' : '$';
     if(precio !== null) conPrecio++;
+    const qty = {}; Object.keys(colAnios).forEach(a => { const n = invParsePrecio(r[colAnios[a]]); qty[a] = n === null ? 0 : n; });
+    invFilas.push({ item:String(r[cItem] == null ? '' : r[cItem]).trim(), prov:String(r[cProv] == null ? '' : r[cProv]).trim(), cod:String(r[cCod]).trim(),
+      desc:String(r[cDesc] == null ? '' : r[cDesc]).trim(), precio:precio === null ? 0 : precio, mon:(mon.includes('EUR') || mon.includes('€') || String(raw||'').includes('€')) ? 'EUR' : 'USD', qty });
     if(!invPrecios[clave] || (invPrecios[clave].precio === null && precio !== null)) invPrecios[clave] = { precio, simbolo };
   }
   invDiag = `Inv. Inicial: ${leidos} códigos leídos, ${conPrecio} con precio` + (h < 0 ? ' (sin fila de títulos: usé columnas C, E, F)' : '');
   console.log(invDiag, filas.slice(0,3));
+  try{ gcInvCambio(); }catch(e){}
 }
 
 function cargarInvInicial(cb){
@@ -5703,10 +5742,14 @@ checkDeviceBlock();
 const GC_KEY = 'piemca_gestion_contable';
 const GC_BLOQUES = [['ini', 'INVENTARIO INICIAL'], ['ent', 'ENTRADAS DEL PERÍODO'], ['sal', 'SALIDAS POR VENTAS'], ['ret', 'RETIROS / AUTOCONSUMO']];
 const GC_FIJAS = ['Ítem', 'Proveedor', 'Factura', 'Moneda', 'Código', 'Descripción', 'U/M'];
+const GC_OJO = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg>';
 const gcCero = () => ({ c:0, u:0 });
 const gcFilaVacia = () => ({ prov:'', fact:'', mon:'USD', cod:'', desc:'', um:'UND', ini:gcCero(), ent:gcCero(), sal:gcCero(), ret:gcCero() });
 const gcState = { anio:new Date().getFullYear(), mes:new Date().getMonth(), empresa:'ARTROGEN INVERSIONES, C.A.', rif:'J-50010476-6',
-  resp:'GERMÁN ACOSTA, COORDINADOR QUIRÚRGICO.', meses:{}, demo:true };
+  resp:'GERMÁN ACOSTA, COORDINADOR QUIRÚRGICO.', meses:{}, demo:true, over:{}, manual:{}, provSel:'', soloMov:true };
+let gcMemo = {};
+const GC_FACTURAS_GID = '1064159766';   // gid de la pestaña "Proveedores" (facturas con su LINK). Se usa en el ojo de vista previa
+const GC_FACT_CACHE = 'piemca_cached_facturas_prov';
 const gcNum = v => { const n = parseFloat(String(v).replace(',', '.')); return isFinite(n) ? n : 0; };
 const gcR2 = n => Math.round((n + Number.EPSILON) * 100) / 100;
 const gcFmt0 = n => Number(Math.round(n) || 0).toLocaleString('es-ES', { maximumFractionDigits:0, useGrouping:'always' });
@@ -5729,17 +5772,53 @@ function gcDemo(){
   ];
 }
 function gcGuardar(){
-  try{ localStorage.setItem(GC_KEY, JSON.stringify({ empresa:gcState.empresa, rif:gcState.rif, resp:gcState.resp, meses:gcState.meses, demo:gcState.demo })); }catch(e){}
+  try{ localStorage.setItem(GC_KEY, JSON.stringify({ empresa:gcState.empresa, rif:gcState.rif, resp:gcState.resp, meses:gcState.meses, demo:gcState.demo, over:gcState.over, manual:gcState.manual, provSel:gcState.provSel, soloMov:gcState.soloMov })); }catch(e){}
 }
 function gcCargar(){
   try{
     const s = JSON.parse(localStorage.getItem(GC_KEY) || 'null');
-    if(s){ ['empresa', 'rif', 'resp'].forEach(k => { if(s[k] !== undefined) gcState[k] = s[k]; }); gcState.meses = s.meses || {}; gcState.demo = !!s.demo; Object.values(gcState.meses).forEach(fs => fs.forEach(f => { if(f.um === undefined) f.um = 'UND'; })); }
+    if(s){ ['empresa', 'rif', 'resp'].forEach(k => { if(s[k] !== undefined) gcState[k] = s[k]; }); gcState.meses = s.meses || {}; gcState.demo = !!s.demo; gcState.over = s.over || {}; gcState.manual = s.manual || {}; gcState.provSel = s.provSel || ''; gcState.soloMov = s.soloMov !== false; Object.values(gcState.meses).forEach(fs => fs.forEach(f => { if(f.um === undefined) f.um = 'UND'; })); }
   }catch(e){}
+}
+const gcReal = () => Array.isArray(invFilas) && invFilas.length > 0;
+// Libro con datos reales: enero = Inv. Inicial (columna del año fiscal); los demás meses arrancan con las existencias del mes anterior
+function gcBuild(anio, mes){
+  const key = anio + '-' + bvPad(mes + 1);
+  if(gcMemo[key]) return gcMemo[key];
+  let filas;
+  if(mes === 0){
+    filas = invFilas.map((r, i) => { const c = Math.round(r.qty[anio] || 0), f = gcFilaVacia();
+      return Object.assign(f, { k:'i' + i, item:r.item, prov:r.prov, fact:c > 0 ? 'Inv. Inicial' : '', mon:r.mon, cod:r.cod, desc:r.desc, um:'UND', ini:{ c, u:r.precio || 0 } }); });
+  } else {
+    filas = gcBuild(anio, mes - 1).map(p => { const e = gcExist(p), f = gcFilaVacia();
+      return Object.assign(f, { k:p.k, item:p.item, prov:p.prov, fact:p.fact, mon:p.mon, cod:p.cod, desc:p.desc, um:p.um, ini:{ c:e.c, u:e.c ? e.u : (p.ini.u || 0) } }); });
+  }
+  const ov = gcState.over[key] || {};
+  filas.forEach(f => { const o = ov[f.k]; if(!o) return;
+    Object.keys(o).forEach(ruta => { const r = ruta.split('.'); if(r.length === 1) f[r[0]] = o[ruta]; else f[r[0]][r[1]] = o[ruta]; }); });
+  return (gcMemo[key] = filas);
+}
+function gcInvCambio(){
+  gcMemo = {};
+  if(typeof gcRender === 'function' && !document.getElementById('viewContable').classList.contains('hidden')) gcRender();
+}
+// Filas visibles según proveedor elegido y "solo con existencias o movimiento"
+function gcVisibles(todas){
+  const idx = [];
+  todas.forEach((f, i) => {
+    if(f.manual){ idx.push(i); return; }
+    if(gcReal()){
+      if(gcState.provSel && f.prov !== gcState.provSel) return;
+      if(gcState.soloMov && !(f.ini.c || f.ent.c || f.sal.c || f.ret.c)) return;
+    }
+    idx.push(i);
+  });
+  return idx;
 }
 // Punto único de entrada de datos: hoy los del propio libro (lo guardado o el ejemplo); luego se conectará a las pestañas de Google Sheets
 function gcFilas(){
   const k = gcKey();
+  if(gcReal()) return gcBuild(gcState.anio, gcState.mes).concat(gcState.manual[k] || []);
   if(!gcState.meses[k]){
     const prev = gcState.meses[gcKeyPrev()];
     if(prev) gcState.meses[k] = prev.map(f => { const e = gcExist(f), n = gcFilaVacia(); Object.assign(n, { prov:f.prov, fact:f.fact, cod:f.cod, desc:f.desc, mon:f.mon, um:f.um || 'UND', ini:{ c:e.c, u:e.u } }); return n; });
@@ -5763,19 +5842,19 @@ function gcPeriodo(){
 function gcHoy(){ const h = new Date(); return bvPad(h.getDate()) + '/' + bvPad(h.getMonth() + 1) + '/' + h.getFullYear(); }
 
 function gcHtml(edit){
-  const filas = gcFilas(), per = gcPeriodo(), S = gcSumas(filas);
+  const todas = gcFilas(), vis = gcVisibles(todas), filas = vis.map(i => todas[i]), per = gcPeriodo(), S = gcSumas(filas);
   const inp = (i, ruta, v, cls) => edit ? `<input class="${cls || ''}" data-i="${i}" data-r="${ruta}" value="${rvEsc(v)}">` : rvEsc(cls === 't' ? v : (typeof v === 'number' ? gcFmt(v) : v));
   const nums = (i, b, f) => `<td class="n q">${edit ? `<input data-i="${i}" data-r="${b}.c" value="${f[b].c || ''}">` : (f[b].c ? gcFmt0(f[b].c) : '')}</td>` +
     `<td class="n u">${edit ? `<input data-i="${i}" data-r="${b}.u" value="${f[b].u || ''}">` : (f[b].u ? gcFmt(f[b].u) : '')}</td>` +
     `<td class="n calc tt">${gcT(f[b]) ? gcFmt(gcT(f[b])) : ''}</td>`;
   const relleno = edit ? '' : Array.from({ length:Math.max(0, 22 - filas.length) }, () => '<tr class="gc-blank">' + '<td></td>'.repeat(22) + '</tr>').join('');
-  const cuerpo = filas.map((f, i) => {
-    const e = gcExist(f);
-    return `<tr><td class="c">${i + 1}</td><td>${inp(i, 'prov', f.prov, 't')}</td><td>${inp(i, 'fact', f.fact, 't')}</td><td class="c">${inp(i, 'mon', f.mon, 't')}</td><td>${inp(i, 'cod', f.cod, 't')}</td><td class="gc-desc">${edit ? `<textarea class="t" rows="1" data-i="${i}" data-r="desc">${rvEsc(f.desc)}</textarea>` : rvEsc(f.desc)}</td>` +
+  const cuerpo = vis.map((i, pos) => {
+    const f = todas[i], e = gcExist(f);
+    return `<tr><td class="c">${rvEsc(f.item || (pos + 1))}</td><td>${inp(i, 'prov', f.prov, 't')}</td><td>${inp(i, 'fact', f.fact, 't')}</td><td class="c">${inp(i, 'mon', f.mon, 't')}</td><td>${inp(i, 'cod', f.cod, 't')}</td><td class="gc-desc">${edit ? `<textarea class="t" rows="1" data-i="${i}" data-r="desc">${rvEsc(f.desc)}</textarea>` : rvEsc(f.desc)}</td>` +
       `<td class="c">${inp(i, 'um', f.um, 't')}</td>` +
       GC_BLOQUES.map(b => nums(i, b[0], f)).join('') +
       `<td class="n calc q">${gcFmt0(e.c)}</td><td class="n calc u">${e.c ? gcFmt(e.u) : ''}</td><td class="n calc tt">${gcFmt(e.t)}</td>` +
-      (edit ? `<td class="x"><button type="button" class="gc-rm" data-del="${i}" title="Quitar fila">✕</button></td>` : '') + '</tr>';
+      (edit ? `<td class="x"><button type="button" class="gc-eye" data-eye="${i}" title="Ver facturas de este proveedor">${GC_OJO}</button>${f.manual ? `<button type="button" class="gc-rm" data-del="${i}" title="Quitar fila">✕</button>` : ''}</td>` : '') + '</tr>';
   }).join('');
   const tot = b => `<td class="n q">${gcFmt0(S[b].c)}</td><td></td><td class="n tt">${gcFmt(S[b].t)}</td>`;
   const hdr3 = ['Cant.', 'C.Unit.', 'C. Total'];
@@ -5804,11 +5883,26 @@ function gcRender(){
     const texto = ['prov', 'fact', 'cod', 'desc', 'mon', 'um'].includes(r[0]);
     const v = texto ? inp.value.trim() : (r[1] === 'c' ? Math.round(gcNum(inp.value)) : gcNum(inp.value));
     if(r.length === 1) f[r[0]] = v; else f[r[0]][r[1]] = v;
+    if(gcReal() && !f.manual){ const k = gcKey(); ((gcState.over[k] = gcState.over[k] || {})[f.k] = gcState.over[k][f.k] || {})[inp.dataset.r] = v; gcMemo = {}; }
     gcState.demo = false; gcGuardar(); gcRender();
   }));
-  el.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { const fs = gcFilas(); fs.splice(+b.dataset.del, 1); if(!fs.length) fs.push(gcFilaVacia()); gcGuardar(); gcRender(); });
-  const hayDemo = gcState.demo;
-  document.getElementById('gcAviso').textContent = hayDemo ? 'Datos de ejemplo: así se verá el libro. Cuando conectemos las pestañas de Google Sheets se llenará solo; mientras tanto puedes escribir sobre las celdas.' : '';
+  el.querySelectorAll('[data-del]').forEach(b => b.onclick = () => {
+    if(gcReal()){ const man = gcState.manual[gcKey()] || [], n = gcBuild(gcState.anio, gcState.mes).length; man.splice(+b.dataset.del - n, 1); }
+    else { const fs = gcFilas(); fs.splice(+b.dataset.del, 1); if(!fs.length) fs.push(gcFilaVacia()); }
+    gcGuardar(); gcRender(); });
+  el.querySelectorAll('[data-eye]').forEach(b => b.onclick = () => gcAbrirFacturas(gcFilas()[+b.dataset.eye]));
+  // selector de proveedor y botones según el modo
+  const real = gcReal(), selP = document.getElementById('gcProv');
+  document.getElementById('gcCerrar').style.display = real ? 'none' : '';
+  document.getElementById('gcProvBox').style.display = real ? '' : 'none';
+  if(real){
+    const provs = [...new Set(invFilas.map(r => r.prov).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+    if(selP.dataset.n !== String(provs.length)){ selP.innerHTML = '<option value="">Todos los proveedores</option>' + provs.map(x => `<option>${rvEsc(x)}</option>`).join(''); selP.dataset.n = provs.length; }
+    selP.value = gcState.provSel; document.getElementById('gcSoloMov').checked = gcState.soloMov;
+  }
+  const hayDemo = gcState.demo && !real;
+  const sinAnio = real && !invFilas.some(r => r.qty[gcState.anio] !== undefined);
+  document.getElementById('gcAviso').textContent = sinAnio ? `Inv. Inicial no tiene una columna "${gcState.anio}": el inventario inicial sale en 0.` : (hayDemo ? 'Datos de ejemplo: así se verá el libro. Cuando conectemos las pestañas de Google Sheets se llenará solo; mientras tanto puedes escribir sobre las celdas.' : '');
 }
 function gcInit(){
   gcCargar();
@@ -5818,8 +5912,15 @@ function gcInit(){
   sm.value = gcState.mes; sa.value = gcState.anio;
   [['gcEmpresa', 'empresa'], ['gcRif', 'rif'], ['gcResp', 'resp']].forEach(([id, k]) => { const e = document.getElementById(id); e.value = gcState[k]; e.addEventListener('input', () => { gcState[k] = e.value; gcGuardar(); gcRender(); }); });
   sm.onchange = () => { gcState.mes = +sm.value; gcRender(); };
-  sa.onchange = () => { gcState.anio = +sa.value; gcRender(); };
-  document.getElementById('gcAddFila').onclick = () => { gcFilas().push(gcFilaVacia()); gcGuardar(); gcRender(); };
+  sa.onchange = () => { gcState.anio = +sa.value; gcMemo = {}; gcRender(); };
+  document.getElementById('gcAddFila').onclick = () => {
+    if(gcReal()){ const k = gcKey(); (gcState.manual[k] = gcState.manual[k] || []).push(Object.assign(gcFilaVacia(), { manual:true, k:'m' + Date.now() })); }
+    else gcFilas().push(gcFilaVacia());
+    gcGuardar(); gcRender(); };
+  document.getElementById('gcProv').onchange = e => { gcState.provSel = e.target.value; gcGuardar(); gcRender(); };
+  document.getElementById('gcSoloMov').onchange = e => { gcState.soloMov = e.target.checked; gcGuardar(); gcRender(); };
+  document.getElementById('gcModalX').onclick = gcCerrarFacturas;
+  document.getElementById('gcModal').addEventListener('click', e => { if(e.target.id === 'gcModal') gcCerrarFacturas(); });
   document.getElementById('gcCerrar').onclick = () => {
     const sig = gcKeySig();
     if(gcState.meses[sig] && !confirm('El mes siguiente ya tiene datos. ¿Reemplazar su inventario inicial con las existencias de este cierre?')) return;
@@ -5845,7 +5946,7 @@ function gcPdf(){
 }
 function gcExcel(){
   // Excel completo: lleva lo mismo que el PDF (encabezado, método FEFO, todas las columnas, cinco bloques y totales)
-  const filas = gcFilas(), per = gcPeriodo(), S = gcSumas(filas);
+  const todas = gcFilas(), vis = gcVisibles(todas), filas = vis.map(i => todas[i]), per = gcPeriodo(), S = gcSumas(filas);
   const A = [
     ['REGISTRO EN EL LIBRO DE INVENTARIOS'], [],
     ['NOMBRE, RAZÓN SOCIAL:', '', gcState.empresa, '', '', '', '', 'FECHA:', '', gcHoy()],
@@ -5863,7 +5964,7 @@ function gcExcel(){
   // columnas (letras): H-J inicial, K-M entradas, N-P salidas, Q-S retiros, T-V existencias
   filas.forEach((f, i) => {
     const r = I0 + i, e = gcExist(f);
-    A.push([i + 1, f.prov, f.fact, f.mon, f.cod, f.desc, f.um || '',
+    A.push([f.item || (i + 1), f.prov, f.fact, f.mon, f.cod, f.desc, f.um || '',
       f.ini.c, f.ini.u, { f:'H' + r + '*I' + r, v:gcT(f.ini) },
       f.ent.c, f.ent.u, { f:'K' + r + '*L' + r, v:gcT(f.ent) },
       f.sal.c, f.sal.u, { f:'N' + r + '*O' + r, v:gcT(f.sal) },
@@ -5887,6 +5988,52 @@ function gcExcel(){
   XLSX.utils.book_append_sheet(wb, ws, 'Libro de Inventario');
   XLSX.writeFile(wb, 'Libro_Inventario_' + gcKey() + '.xlsx');
 }
+/* ----- Ojo: facturas del proveedor (pestaña "Proveedores" de Google Sheets: PROVEEDORES, FECHA DE FACTURA, FACTURA, LINK, MONEDA, MONTO, FECHA DE RECEPCIÓN…) ----- */
+let gcFacturas = null;
+function gcCargarFacturas(cb){
+  if(gcFacturas) return cb(gcFacturas);
+  if(!GC_FACTURAS_GID){ cb(null); return; }
+  const parsear = d => {
+    let h = -1; const H = {};
+    for(let i = 0; i < Math.min(d.length, 15); i++){ const f = (d[i] || []).map(invNorm); if(f.some(x => x.startsWith('PROVEEDOR')) && f.includes('FACTURA')){ h = i; f.forEach((x, j) => { if(H[x] === undefined) H[x] = j; }); break; } }
+    if(h < 0) return [];
+    const col = (...n) => { for(const x of n){ if(H[x] !== undefined) return H[x]; } return -1; };
+    const c = { prov:col('PROVEEDORES', 'PROVEEDOR'), fec:col('FECHA DE FACTURA'), fac:col('FACTURA'), link:col('LINK'), mon:col('MONEDA'), monto:col('MONTO'), rec:col('FECHA DE RECEPCION'), tot:col('TOTAL PRODUCTOS'), est:col('ESTADO') };
+    const g = (r, k) => c[k] > -1 ? String(r[c[k]] == null ? '' : r[c[k]]).trim() : '';
+    return d.slice(h + 1).map(r => ({ prov:g(r, 'prov'), fec:g(r, 'fec'), fac:g(r, 'fac'), link:g(r, 'link'), mon:g(r, 'mon'), monto:g(r, 'monto'), rec:g(r, 'rec'), tot:g(r, 'tot'), est:g(r, 'est') })).filter(x => x.prov && (x.fac || x.link));
+  };
+  Papa.parse(rvUrl(GC_FACTURAS_GID), { download:true, header:false, skipEmptyLines:true,
+    complete: res => { const d = res.data || []; if(!d.length || String(d[0][0] || '').trim().startsWith('<')){ cb(null); return; }
+      try{ localStorage.setItem(GC_FACT_CACHE, JSON.stringify(d)); }catch(e){} gcFacturas = parsear(d); cb(gcFacturas); },
+    error: () => { try{ gcFacturas = parsear(JSON.parse(localStorage.getItem(GC_FACT_CACHE) || '[]')); cb(gcFacturas); }catch(e){ cb(null); } } });
+}
+const gcMismoProv = (a, b) => { const x = provClave(a), y = provClave(b); return !!x && !!y && (x === y || x.includes(y) || y.includes(x)); };
+const gcDriveId = u => { const m = String(u || '').match(/\/d\/([-\w]{15,})/) || String(u || '').match(/[?&]id=([-\w]{15,})/); return m ? m[1] : ''; };
+const gcFechaNum = t => { const m = String(t || '').match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/); return m ? +m[3] * 10000 + +m[2] * 100 + +m[1] : 0; };
+function gcAbrirFacturas(f){
+  if(!f) return;
+  const modal = document.getElementById('gcModal'), body = document.getElementById('gcModalBody');
+  document.getElementById('gcModalTit').textContent = 'Facturas de ' + (f.prov || '(sin proveedor)');
+  document.getElementById('gcModalVista').innerHTML = '';
+  body.innerHTML = '<p class="gc-m-info">Cargando facturas…</p>'; modal.classList.remove('hidden');
+  gcCargarFacturas(lista => {
+    if(lista === null){ body.innerHTML = GC_FACTURAS_GID ? '<p class="gc-m-info">No se pudo leer la pestaña Proveedores. Revisa que esté publicada en la web.</p>' : '<p class="gc-m-info">Falta indicar el gid de la pestaña Proveedores (GC_FACTURAS_GID) para poder mostrar las facturas.</p>'; return; }
+    const mias = lista.filter(x => gcMismoProv(x.prov, f.prov)).sort((a, b) => gcFechaNum(b.fec) - gcFechaNum(a.fec));
+    if(!mias.length){ body.innerHTML = '<p class="gc-m-info">No hay facturas cargadas para este proveedor en la pestaña Proveedores.</p>'; return; }
+    body.innerHTML = `<table class="gc-m-tbl"><thead><tr><th>Fecha factura</th><th>Factura</th><th>Moneda</th><th>Monto</th><th>Recepción</th><th>Estado</th><th></th></tr></thead><tbody>` +
+      mias.map((x, n) => { const id = gcDriveId(x.link), url = /^https?:/i.test(x.link) ? x.link : '';
+        const acc = !url ? '<span class="gc-m-sin">Sin enlace</span>' : (id
+          ? `<button type="button" class="gc-m-btn" data-ver="${n}">Ver</button><a class="gc-m-btn" href="https://drive.google.com/uc?export=download&id=${id}" target="_blank" rel="noopener">Descargar</a>`
+          : `<a class="gc-m-btn" href="${rvEsc(url)}" target="_blank" rel="noopener">Abrir</a>`);
+        return `<tr><td>${rvEsc(x.fec)}</td><td><b>${rvEsc(x.fac)}</b></td><td>${rvEsc(x.mon)}</td><td class="n">${rvEsc(x.monto)}</td><td>${rvEsc(x.rec)}</td><td>${rvEsc(x.est)}</td><td class="acc">${acc}</td></tr>`; }).join('') + '</tbody></table>';
+    body.querySelectorAll('[data-ver]').forEach(b => b.onclick = () => {
+      const x = mias[+b.dataset.ver], id = gcDriveId(x.link);
+      document.getElementById('gcModalVista').innerHTML = `<div class="gc-m-vh"><span>Factura ${rvEsc(x.fac)}</span><button type="button" class="gc-m-btn" id="gcVistaX">Cerrar vista</button></div><iframe src="https://drive.google.com/file/d/${id}/preview" allow="autoplay"></iframe>`;
+      document.getElementById('gcVistaX').onclick = () => { document.getElementById('gcModalVista').innerHTML = ''; };
+    });
+  });
+}
+function gcCerrarFacturas(){ document.getElementById('gcModal').classList.add('hidden'); document.getElementById('gcModalVista').innerHTML = ''; }
 gcInit();
 
 document.querySelectorAll('.tab').forEach(tab => tab.addEventListener('click', () => {
