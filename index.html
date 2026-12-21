@@ -5750,6 +5750,9 @@ const gcState = { anio:new Date().getFullYear(), mes:new Date().getMonth(), empr
 let gcMemo = {};
 const GC_FACTURAS_GID = '1064159766';   // gid de la pestaña "Proveedores" (facturas con su LINK). Se usa en el ojo de vista previa
 const GC_FACT_CACHE = 'piemca_cached_facturas_prov';
+const GC_IMPORT_GID = '1284683063';   // gid de la pestaña "Importaciones" (entradas del período)
+const GC_IMP_CACHE = 'piemca_cached_importaciones';
+let gcImport = null, gcImpCache = {};
 const gcNum = v => { const n = parseFloat(String(v).replace(',', '.')); return isFinite(n) ? n : 0; };
 const gcR2 = n => Math.round((n + Number.EPSILON) * 100) / 100;
 const gcFmt0 = n => Number(Math.round(n) || 0).toLocaleString('es-ES', { maximumFractionDigits:0, useGrouping:'always' });
@@ -5789,17 +5792,82 @@ function gcBuild(anio, mes){
   if(mes === 0){
     filas = invFilas.map((r, i) => { const c = Math.round(r.qty[anio] || 0), f = gcFilaVacia();
       return Object.assign(f, { k:'i' + i, item:r.item, prov:r.prov, fact:c > 0 ? 'Inv. Inicial' : '', mon:r.mon, cod:r.cod, desc:r.desc, um:'UND', ini:{ c, u:r.precio || 0 } }); });
+    // productos nuevos que llegan por Importaciones y no están en Inv. Inicial (inicio en 0)
+    gcImpMapa(anio).extras.forEach(x => filas.push(Object.assign(gcFilaVacia(), { k:x.k, item:'', prov:x.prov, fact:'', mon:x.mon, cod:x.cod, desc:x.desc, um:'UND' })));
   } else {
     filas = gcBuild(anio, mes - 1).map(p => { const e = gcExist(p), f = gcFilaVacia();
       return Object.assign(f, { k:p.k, item:p.item, prov:p.prov, fact:p.fact, mon:p.mon, cod:p.cod, desc:p.desc, um:p.um, ini:{ c:e.c, u:e.c ? e.u : (p.ini.u || 0) } }); });
   }
+  // Entradas del período: facturas de Importaciones cuya fecha de recepción cae en este mes
+  const entMes = gcImpMapa(anio).meses[mes];
+  if(entMes) filas.forEach(f => { const e = entMes[f.k]; if(!e) return; f.ent = { c:e.c, u:e.c ? e.t / e.c : 0 }; if(!f.fact) f.fact = e.fact; });
   const ov = gcState.over[key] || {};
   filas.forEach(f => { const o = ov[f.k]; if(!o) return;
     Object.keys(o).forEach(ruta => { const r = ruta.split('.'); if(r.length === 1) f[r[0]] = o[ruta]; else f[r[0]][r[1]] = o[ruta]; }); });
   return (gcMemo[key] = filas);
 }
+// Cruza las líneas de Importaciones con Inv. Inicial: proveedor + código (la descripción no se exige que sea idéntica)
+function gcImpMapa(anio){
+  if(gcImpCache[anio]) return gcImpCache[anio];
+  const R = { meses:{}, extras:[], leidas:0, delAnio:0, nuevos:0, sinFecha:0 };
+  if(gcImport && invFilas){
+    const porCod = new Map();
+    invFilas.forEach((r, i) => { const c = invClaveCodigo(r.cod); if(!porCod.has(c)) porCod.set(c, []); porCod.get(c).push(i); });
+    const nuevos = new Map();
+    gcImport.forEach((l, n) => {
+      R.leidas++;
+      if(!(l.cant > 0)) return;
+      if(!l.y){ R.sinFecha++; return; }
+      if(l.y !== anio) return;
+      R.delAnio++;
+      let k = null;
+      const cand = (porCod.get(l.cl) || []).filter(i => gcMismoProv(invFilas[i].prov, l.prov));
+      if(cand.length) k = 'i' + cand[0];
+      else {
+        const nk = 'n' + l.cl + '|' + provClave(l.prov);
+        if(!nuevos.has(nk)){
+          const fa = (gcFacturas || []).find(x => x.fac === l.fac && gcMismoProv(x.prov, l.prov));
+          const mon = fa && /EUR|€/i.test(fa.mon) ? 'EUR' : 'USD';
+          nuevos.set(nk, { k:nk, prov:l.prov, cod:l.cod, desc:l.desc || 'Producto no Registrado', mon });
+        }
+        k = nk;
+      }
+      const mm = R.meses[l.m] = R.meses[l.m] || {};
+      const e = mm[k] = mm[k] || { c:0, t:0, fact:'', ord:null };
+      e.c += l.cant; e.t += l.cant * l.precio;
+      const ord = l.y * 1000000 + (l.m + 1) * 10000 + l.d * 100 + Math.min(n, 99);
+      if(e.ord === null || ord < e.ord){ e.ord = ord; e.fact = l.fac; }
+    });
+    R.extras = [...nuevos.values()]; R.nuevos = R.extras.length;
+  }
+  return (gcImpCache[anio] = R);
+}
+function gcCargarImportaciones(cb){
+  if(!GC_IMPORT_GID){ cb(); return; }
+  const parsear = d => {
+    let h = -1; const H = {};
+    for(let i = 0; i < Math.min(d.length, 15); i++){ const f = (d[i] || []).map(invNorm); if(f.some(x => x.startsWith('PROVEEDOR')) && f.some(x => x === 'CODIGO') && f.includes('FACTURA')){ h = i; f.forEach((x, j) => { if(H[x] === undefined) H[x] = j; }); break; } }
+    if(h < 0) return [];
+    const por = fn => { const k = Object.keys(H).find(fn); return k === undefined ? -1 : H[k]; };
+    const c = { prov:por(x => x.startsWith('PROVEEDOR')), fac:H['FACTURA'] !== undefined ? H['FACTURA'] : -1, cod:H['CODIGO'], desc:por(x => x.startsWith('DESCRIPCION')),
+      cant:por(x => x.startsWith('CANT')), precio:por(x => x.startsWith('PRECIO')), rec:por(x => x.includes('RECEPCION')) };
+    if(c.cant < 0) c.cant = 6;            // columna G
+    if(c.rec < 0) c.rec = 10;             // columna K
+    const g = (r, k) => c[k] > -1 && r[c[k]] != null ? String(r[c[k]]).trim() : '';
+    return d.slice(h + 1).map(r => {
+      const fe = g(r, 'rec'); let m = fe.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/), y = 0, mo = 0, dd = 0;
+      if(m){ dd = +m[1]; mo = +m[2] - 1; y = +m[3]; } else if((m = fe.match(/(\d{4})-(\d{1,2})-(\d{1,2})/))){ y = +m[1]; mo = +m[2] - 1; dd = +m[3]; }
+      return { prov:g(r, 'prov'), fac:g(r, 'fac'), cod:g(r, 'cod'), cl:invClaveCodigo(g(r, 'cod')), desc:g(r, 'desc'), cant:invParsePrecio(g(r, 'cant')) || 0, precio:invParsePrecio(g(r, 'precio')) || 0, y, m:mo, d:dd };
+    }).filter(l => l.cod && l.prov);
+  };
+  const fin = () => { gcImpCache = {}; gcMemo = {}; cb(); };
+  Papa.parse(rvUrl(GC_IMPORT_GID), { download:true, header:false, skipEmptyLines:true,
+    complete: res => { const d = res.data || []; if(!d.length || String(d[0][0] || '').trim().startsWith('<')){ gcImport = null; fin(); return; }
+      try{ localStorage.setItem(GC_IMP_CACHE, JSON.stringify(d)); }catch(e){} gcImport = parsear(d); fin(); },
+    error: () => { try{ gcImport = parsear(JSON.parse(localStorage.getItem(GC_IMP_CACHE) || '[]')); }catch(e){ gcImport = null; } fin(); } });
+}
 function gcInvCambio(){
-  gcMemo = {};
+  gcMemo = {}; gcImpCache = {};
   if(typeof gcRender === 'function' && !document.getElementById('viewContable').classList.contains('hidden')) gcRender();
 }
 // Filas visibles según proveedor elegido y "solo con existencias o movimiento"
@@ -5896,13 +5964,15 @@ function gcRender(){
   document.getElementById('gcCerrar').style.display = real ? 'none' : '';
   document.getElementById('gcProvBox').style.display = real ? '' : 'none';
   if(real){
-    const provs = [...new Set(invFilas.map(r => r.prov).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+    const provs = [...new Set(gcBuild(gcState.anio, 0).map(r => r.prov).filter(Boolean))].sort((a, b) => a.localeCompare(b));
     if(selP.dataset.n !== String(provs.length)){ selP.innerHTML = '<option value="">Todos los proveedores</option>' + provs.map(x => `<option>${rvEsc(x)}</option>`).join(''); selP.dataset.n = provs.length; }
     selP.value = gcState.provSel; document.getElementById('gcSoloMov').checked = gcState.soloMov;
   }
   const hayDemo = gcState.demo && !real;
   const sinAnio = real && !invFilas.some(r => r.qty[gcState.anio] !== undefined);
-  document.getElementById('gcAviso').textContent = sinAnio ? `Inv. Inicial no tiene una columna "${gcState.anio}": el inventario inicial sale en 0.` : (hayDemo ? 'Datos de ejemplo: así se verá el libro. Cuando conectemos las pestañas de Google Sheets se llenará solo; mientras tanto puedes escribir sobre las celdas.' : '');
+  const ia = real ? gcImpMapa(gcState.anio) : null;
+  const avImp = !real ? '' : (!GC_IMPORT_GID ? ' · Entradas: falta el gid de Importaciones.' : (!gcImport ? ' · Entradas: no se pudo leer la pestaña Importaciones (¿está publicada?).' : ` · Entradas: ${ia.delAnio} líneas de ${gcState.anio} leídas de Importaciones` + (ia.nuevos ? `, ${ia.nuevos} producto(s) nuevo(s)` : '') + (ia.sinFecha ? `, ${ia.sinFecha} sin fecha de recepción (ignoradas)` : '') + '.'));
+  document.getElementById('gcAviso').textContent = real && !sinAnio && avImp ? avImp.replace(/^ · /, '') : sinAnio ? `Inv. Inicial no tiene una columna "${gcState.anio}": el inventario inicial sale en 0.` : (hayDemo ? 'Datos de ejemplo: así se verá el libro. Cuando conectemos las pestañas de Google Sheets se llenará solo; mientras tanto puedes escribir sobre las celdas.' : '');
 }
 function gcInit(){
   gcCargar();
@@ -6020,12 +6090,13 @@ function gcAbrirFacturas(f){
     if(lista === null){ body.innerHTML = GC_FACTURAS_GID ? '<p class="gc-m-info">No se pudo leer la pestaña Proveedores. Revisa que esté publicada en la web.</p>' : '<p class="gc-m-info">Falta indicar el gid de la pestaña Proveedores (GC_FACTURAS_GID) para poder mostrar las facturas.</p>'; return; }
     const mias = lista.filter(x => gcMismoProv(x.prov, f.prov)).sort((a, b) => gcFechaNum(b.fec) - gcFechaNum(a.fec));
     if(!mias.length){ body.innerHTML = '<p class="gc-m-info">No hay facturas cargadas para este proveedor en la pestaña Proveedores.</p>'; return; }
-    body.innerHTML = `<table class="gc-m-tbl"><thead><tr><th>Fecha factura</th><th>Factura</th><th>Moneda</th><th>Monto</th><th>Recepción</th><th>Estado</th><th></th></tr></thead><tbody>` +
+    const cl = invClaveCodigo(f.cod), enEsta = x => gcImport ? gcImport.filter(l => l.cl === cl && l.fac === x.fac && gcMismoProv(l.prov, x.prov)).reduce((a, l) => a + l.cant, 0) : 0;
+    body.innerHTML = `<table class="gc-m-tbl"><thead><tr><th>Fecha factura</th><th>Factura</th><th>Moneda</th><th>Monto</th><th>Recepción</th><th>Estado</th><th>Este producto</th><th></th></tr></thead><tbody>` +
       mias.map((x, n) => { const id = gcDriveId(x.link), url = /^https?:/i.test(x.link) ? x.link : '';
         const acc = !url ? '<span class="gc-m-sin">Sin enlace</span>' : (id
           ? `<button type="button" class="gc-m-btn" data-ver="${n}">Ver</button><a class="gc-m-btn" href="https://drive.google.com/uc?export=download&id=${id}" target="_blank" rel="noopener">Descargar</a>`
           : `<a class="gc-m-btn" href="${rvEsc(url)}" target="_blank" rel="noopener">Abrir</a>`);
-        return `<tr><td>${rvEsc(x.fec)}</td><td><b>${rvEsc(x.fac)}</b></td><td>${rvEsc(x.mon)}</td><td class="n">${rvEsc(x.monto)}</td><td>${rvEsc(x.rec)}</td><td>${rvEsc(x.est)}</td><td class="acc">${acc}</td></tr>`; }).join('') + '</tbody></table>';
+        return `<tr><td>${rvEsc(x.fec)}</td><td><b>${rvEsc(x.fac)}</b></td><td>${rvEsc(x.mon)}</td><td class="n">${rvEsc(x.monto)}</td><td>${rvEsc(x.rec)}</td><td>${rvEsc(x.est)}</td><td class="n">${enEsta(x) ? 'Cant. ' + enEsta(x) : '—'}</td><td class="acc">${acc}</td></tr>`; }).join('') + '</tbody></table>';
     body.querySelectorAll('[data-ver]').forEach(b => b.onclick = () => {
       const x = mias[+b.dataset.ver], id = gcDriveId(x.link);
       document.getElementById('gcModalVista').innerHTML = `<div class="gc-m-vh"><span>Factura ${rvEsc(x.fac)}</span><button type="button" class="gc-m-btn" id="gcVistaX">Cerrar vista</button></div><iframe src="https://drive.google.com/file/d/${id}/preview" allow="autoplay"></iframe>`;
@@ -6039,7 +6110,11 @@ gcInit();
 document.querySelectorAll('.tab').forEach(tab => tab.addEventListener('click', () => {
   const v = tab.dataset.view.toLowerCase();
   document.getElementById('viewContable').classList.toggle('hidden', v !== 'contable');
-  if(v === 'contable') gcRender();
+  if(v === 'contable'){
+    gcRender();
+    if(!gcImport && GC_IMPORT_GID && !window.gcImpCargando){ window.gcImpCargando = true;
+      gcCargarFacturas(() => gcCargarImportaciones(() => { window.gcImpCargando = false; gcRender(); })); }
+  }
 }));
 
 /* ============ PORTAL ============ */
