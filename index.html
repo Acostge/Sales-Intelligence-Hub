@@ -5756,7 +5756,7 @@ const GC_IMP_CACHE = 'piemca_cached_importaciones';
 const GC_VENTAS_GID = '712534528';   // gid de la pestaña "Ventas" (salidas: ÍTEM, FECHA, CÓDIGO, DESCRIPCIÓN, CANT.)
 const GC_VEN_CACHE = 'piemca_cached_ventas_salidas';
 let gcImport = null, gcVentas = null, gcImpCache = {}, gcSalCache = {};
-const gcNum = v => { const n = parseFloat(String(v).replace(',', '.')); return isFinite(n) ? n : 0; };
+const gcNum = v => { const n = invParsePrecio(v); return n === null ? 0 : n; };   // acepta 1.234,50 · 1,234.50 · 1234.5
 const gcR2 = n => Math.round((n + Number.EPSILON) * 100) / 100;
 const gcFmt0 = n => Number(Math.round(n) || 0).toLocaleString('es-ES', { maximumFractionDigits:0, useGrouping:'always' });
 const gcFmt = n => (n || n === 0) ? Number(n).toLocaleString('es-ES', { minimumFractionDigits:2, maximumFractionDigits:2, useGrouping:'always' }) : '';
@@ -5810,7 +5810,7 @@ function gcBuild(anio, mes){
     const cc = f.ini.c + f.ent.c, tt = f.ini.c * f.ini.u + f.ent.c * f.ent.u;
     f.sal = { c:q, u:cc > 0 ? tt / cc : (f.ini.u || 0) }; });
   const ov = gcState.over[key] || {};
-  filas.forEach(f => { const o = ov[f.k]; if(!o) return;
+  filas.forEach(f => { const o = null; if(!o) return;   // sin ediciones manuales: el libro solo refleja Google Sheets
     Object.keys(o).forEach(ruta => { const r = ruta.split('.'); if(r.length === 1) f[r[0]] = o[ruta]; else f[r[0]][r[1]] = o[ruta]; }); });
   filas.forEach(f => { f.mov = !!(f.mov || f.ent.c || f.sal.c || f.ret.c); });   // "despierta" con su primer movimiento del año y se queda
   return (gcMemo[key] = filas);
@@ -5847,6 +5847,12 @@ function gcImpMapa(anio){
       e.c += l.cant; e.t += l.cant * l.precio;
       const ord = l.y * 1000000 + (l.m + 1) * 10000 + l.d * 100 + Math.min(n, 99);
       if(e.ord === null || ord < e.ord){ e.ord = ord; e.fact = l.fac; }
+    });
+    // Ventas de códigos que no están ni en Inv. Inicial ni en Importaciones (p. ej. instrumental): se registran como producto vendido
+    if(gcVentas) gcVentas.forEach(l => {
+      if(!(l.cant > 0) || l.y !== anio || porCod.has(l.cl)) return;
+      if([...nuevos.values()].some(x => invClaveCodigo(x.cod) === l.cl)) return;
+      nuevos.set('v' + l.cl, { k:'v' + l.cl, prov:'', cod:l.cod, desc:l.desc || 'Producto no Registrado', mon:'USD' });
     });
     R.extras = [...nuevos.values()]; R.nuevos = R.extras.length;
   }
@@ -5940,7 +5946,7 @@ function gcVisibles(todas){
 // Punto único de entrada de datos: hoy los del propio libro (lo guardado o el ejemplo); luego se conectará a las pestañas de Google Sheets
 function gcFilas(){
   const k = gcKey();
-  if(gcReal()) return gcBuild(gcState.anio, gcState.mes).concat(gcState.manual[k] || []);
+  if(gcReal()) return gcBuild(gcState.anio, gcState.mes);
   if(!gcState.meses[k]){
     const prev = gcState.meses[gcKeyPrev()];
     if(prev) gcState.meses[k] = prev.map(f => { const e = gcExist(f), n = gcFilaVacia(); Object.assign(n, { prov:f.prov, fact:f.fact, cod:f.cod, desc:f.desc, mon:f.mon, um:f.um || 'UND', ini:{ c:e.c, u:e.u } }); return n; });
@@ -5963,20 +5969,21 @@ function gcPeriodo(){
 }
 function gcHoy(){ const h = new Date(); return bvPad(h.getDate()) + '/' + bvPad(h.getMonth() + 1) + '/' + h.getFullYear(); }
 
-function gcHtml(edit){
+function gcHtml(edit, pantalla){
+  pantalla = pantalla || edit;
   const todas = gcFilas(), vis = gcVisibles(todas), filas = vis.map(i => todas[i]), per = gcPeriodo(), S = gcSumas(filas);
   const inp = (i, ruta, v, cls) => edit ? `<input class="${cls || ''}" data-i="${i}" data-r="${ruta}" value="${rvEsc(v)}">` : rvEsc(cls === 't' ? v : (typeof v === 'number' ? gcFmt(v) : v));
-  const nums = (i, b, f) => `<td class="n q">${edit ? `<input data-i="${i}" data-r="${b}.c" value="${f[b].c || ''}">` : (f[b].c ? gcFmt0(f[b].c) : '')}</td>` +
-    `<td class="n u">${edit ? `<input data-i="${i}" data-r="${b}.u" value="${f[b].u || ''}">` : (f[b].u ? gcFmt(f[b].u) : '')}</td>` +
+  const nums = (i, b, f) => `<td class="n q">${edit ? `<input data-i="${i}" data-r="${b}.c" value="${f[b].c ? gcFmt0(f[b].c) : ''}">` : (f[b].c ? gcFmt0(f[b].c) : '')}</td>` +
+    `<td class="n u">${edit ? `<input data-i="${i}" data-r="${b}.u" value="${f[b].u ? gcFmt(f[b].u) : ''}">` : (f[b].u ? gcFmt(f[b].u) : '')}</td>` +
     `<td class="n calc tt">${gcT(f[b]) ? gcFmt(gcT(f[b])) : ''}</td>`;
-  const relleno = edit ? '' : Array.from({ length:Math.max(0, 22 - filas.length) }, () => '<tr class="gc-blank">' + '<td></td>'.repeat(22) + '</tr>').join('');
+  const relleno = pantalla ? '' : Array.from({ length:Math.max(0, 22 - filas.length) }, () => '<tr class="gc-blank">' + '<td></td>'.repeat(22) + '</tr>').join('');
   const cuerpo = vis.map((i, pos) => {
     const f = todas[i], e = gcExist(f);
     return `<tr><td class="c">${pos + 1}</td><td>${inp(i, 'prov', f.prov, 't')}</td><td>${inp(i, 'fact', f.fact, 't')}</td><td class="c">${inp(i, 'mon', f.mon, 't')}</td><td>${inp(i, 'cod', f.cod, 't')}</td><td class="gc-desc">${edit ? `<textarea class="t" rows="1" data-i="${i}" data-r="desc">${rvEsc(f.desc)}</textarea>` : rvEsc(f.desc)}</td>` +
       `<td class="c">${inp(i, 'um', f.um, 't')}</td>` +
       GC_BLOQUES.map(b => nums(i, b[0], f)).join('') +
       `<td class="n calc q${e.c < 0 ? ' gc-neg' : ''}">${gcFmt0(e.c)}</td><td class="n calc u">${e.c ? gcFmt(e.u) : ''}</td><td class="n calc tt${e.c < 0 ? ' gc-neg' : ''}">${gcFmt(e.t)}</td>` +
-      (edit ? `<td class="x"><button type="button" class="gc-eye" data-eye="${i}" title="Ver facturas de este proveedor">${GC_OJO}</button>${f.manual ? `<button type="button" class="gc-rm" data-del="${i}" title="Quitar fila">✕</button>` : ''}</td>` : '') + '</tr>';
+      (pantalla ? `<td class="x"><button type="button" class="gc-eye" data-eye="${i}" title="Ver facturas de este proveedor">${GC_OJO}</button>${f.manual ? `<button type="button" class="gc-rm" data-del="${i}" title="Quitar fila">✕</button>` : ''}</td>` : '') + '</tr>';
   }).join('');
   const tot = b => `<td class="n q">${gcFmt0(S[b].c)}</td><td></td><td class="n tt">${gcFmt(S[b].t)}</td>`;
   const hdr3 = ['Cant.', 'C.Unit.', 'C. Total'];
@@ -5987,7 +5994,7 @@ function gcHtml(edit){
     <tr><td class="k">RESPONSABLE DE LA TOMA FÍSICA DEL INVENTARIO:</td><td>${rvEsc(gcState.resp)}</td></tr></table>
     <table><tr><td class="k">FECHA:</td><td class="gc-fecha">${gcHoy()}</td></tr>
     <tr><td class="k">PERÍODO INICIAL:</td><td>${per.ini}</td></tr><tr><td class="k">PERÍODO FINAL:</td><td>${per.fin}</td></tr></table></div>
-  <table class="gc-tbl"><colgroup><col class="w-i"><col class="w-p"><col class="w-f"><col class="w-m"><col class="w-c"><col><col class="w-um">${Array(5).fill('<col class="w-q"><col class="w-u"><col class="w-t">').join('')}${edit ? '<col class="w-x">' : ''}</colgroup><thead>
+  <table class="gc-tbl"><colgroup><col class="w-i"><col class="w-p"><col class="w-f"><col class="w-m"><col class="w-c"><col><col class="w-um">${Array(5).fill('<col class="w-q"><col class="w-u"><col class="w-t">').join('')}${pantalla ? '<col class="w-x">' : ''}</colgroup><thead>
     <tr class="gc-grp"><th class="gc-metodo" colspan="7">MÉTODO DE VALUACIÓN: FEFO (FIRST EXPIRED, FIRST OUT - PRIMERO EN CADUCAR, PRIMERO EN SALIR)</th>
       ${GC_BLOQUES.map(b => `<th colspan="3">${b[1]}</th>`).join('')}<th colspan="3">EXISTENCIAS (INV. FINAL)</th></tr>
     <tr class="gc-sub">${GC_FIJAS.map(h => `<th>${h}</th>`).join('')}${Array(5).fill(hdr3).flat().map(h => `<th>${h}</th>`).join('')}</tr></thead>
@@ -6004,7 +6011,7 @@ function gcMesInicial(){
 function filas_neg(){ try{ return gcFilas().filter(f => gcExist(f).c < 0).length; }catch(e){ return 0; } }
 function gcRender(){
   const el = document.getElementById('gcSheet');
-  el.innerHTML = gcHtml(true);
+  el.innerHTML = gcHtml(!gcReal(), true);   // con datos reales el libro es de solo lectura: todo viene de Google Sheets
   const ajusta = t => { t.style.height = 'auto'; t.style.height = t.scrollHeight + 'px'; };
   const tas = el.querySelectorAll('textarea');
   tas.forEach(t => { t.style.height = 'auto'; });
@@ -6027,6 +6034,7 @@ function gcRender(){
   const real = gcReal(), selP = document.getElementById('gcProv');
   document.getElementById('gcCerrar').style.display = real ? 'none' : '';
   document.getElementById('gcProvBox').style.display = real ? '' : 'none';
+  document.getElementById('gcAddFila').style.display = real ? 'none' : '';
   if(real){
     const provs = [...new Set(gcBuild(gcState.anio, 0).map(r => r.prov).filter(Boolean))].sort((a, b) => a.localeCompare(b));
     if(selP.dataset.n !== String(provs.length)){ selP.innerHTML = '<option value="">Todos los proveedores</option>' + provs.map(x => `<option>${rvEsc(x)}</option>`).join(''); selP.dataset.n = provs.length; }
