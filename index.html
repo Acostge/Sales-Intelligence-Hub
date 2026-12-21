@@ -538,6 +538,7 @@
   .gc-tbl tbody tr:hover td{background:#f6fbff;}
   .gc-tbl tfoot td{background:#dde9f3;font-weight:700;}
   .gc-tbl td.x{border:none;padding:0 0 0 4px;width:18px;}
+  .gc-tbl td.gc-neg{color:#c0262d;font-weight:700;}
   .gc-rm{border:none;background:none;color:#b33;cursor:pointer;font-size:13px;}
   .gc-eye{border:none;background:none;color:#2a78d6;cursor:pointer;padding:0 2px;line-height:1;vertical-align:middle;}
   .gc-eye:hover{color:#0b3b5c;}
@@ -1206,7 +1207,7 @@
       <div class="gc-field"><label>Mes</label><select id="gcMes"></select></div>
       <div class="gc-field"><label>Año</label><select id="gcAnio"></select></div>
       <div class="gc-field" id="gcProvBox" style="display:none;min-width:200px;"><label>Proveedor</label><select id="gcProv"></select></div>
-      <div class="gc-field" style="min-width:150px;justify-content:flex-end;"><label style="text-transform:none;letter-spacing:0;font-size:12px;display:flex;gap:6px;align-items:center;height:32px;"><input type="checkbox" id="gcSoloMov" style="height:auto;width:auto;"> Solo con existencias o movimiento</label></div>
+      <div class="gc-field" style="min-width:250px;justify-content:flex-end;"><label style="text-transform:none;letter-spacing:0;font-size:12px;display:flex;gap:6px;align-items:center;height:32px;"><input type="checkbox" id="gcSoloMov" style="height:auto;width:auto;"> Ocultar productos dormidos (sin entradas, ventas ni retiros en el año)</label></div>
       <div class="gc-field gc-grow"><label>Razón social</label><input type="text" id="gcEmpresa"></div>
       <div class="gc-field"><label>R.I.F.</label><input type="text" id="gcRif"></div>
       <div class="gc-field gc-grow"><label>Responsable de la toma física</label><input type="text" id="gcResp"></div>
@@ -5798,7 +5799,7 @@ function gcBuild(anio, mes){
     gcImpMapa(anio).extras.forEach(x => filas.push(Object.assign(gcFilaVacia(), { k:x.k, item:'', prov:x.prov, fact:'', mon:x.mon, cod:x.cod, desc:x.desc, um:'UND' })));
   } else {
     filas = gcBuild(anio, mes - 1).map(p => { const e = gcExist(p), f = gcFilaVacia();
-      return Object.assign(f, { k:p.k, item:p.item, prov:p.prov, fact:p.fact, mon:p.mon, cod:p.cod, desc:p.desc, um:p.um, ini:{ c:e.c, u:e.c ? e.u : (p.ini.u || 0) } }); });
+      return Object.assign(f, { k:p.k, item:p.item, prov:p.prov, fact:p.fact, mon:p.mon, cod:p.cod, desc:p.desc, um:p.um, mov:p.mov, ini:{ c:e.c, u:e.c ? e.u : (p.ini.u || 0) } }); });
   }
   // Entradas del período: facturas de Importaciones cuya fecha de recepción cae en este mes
   const entMes = gcImpMapa(anio).meses[mes];
@@ -5811,6 +5812,7 @@ function gcBuild(anio, mes){
   const ov = gcState.over[key] || {};
   filas.forEach(f => { const o = ov[f.k]; if(!o) return;
     Object.keys(o).forEach(ruta => { const r = ruta.split('.'); if(r.length === 1) f[r[0]] = o[ruta]; else f[r[0]][r[1]] = o[ruta]; }); });
+  filas.forEach(f => { f.mov = !!(f.mov || f.ent.c || f.sal.c || f.ret.c); });   // "despierta" con su primer movimiento del año y se queda
   return (gcMemo[key] = filas);
 }
 // Cruza las líneas de Importaciones con Inv. Inicial: proveedor + código (la descripción no se exige que sea idéntica)
@@ -5828,7 +5830,8 @@ function gcImpMapa(anio){
       if(l.y !== anio) return;
       R.delAnio++;
       let k = null;
-      const cand = (porCod.get(l.cl) || []).filter(i => gcMismoProv(invFilas[i].prov, l.prov));
+      const todosCod = porCod.get(l.cl) || [], conProv = todosCod.filter(i => gcMismoProv(invFilas[i].prov, l.prov));
+      const cand = conProv.length ? conProv : todosCod;   // el código manda; el proveedor solo desempata si hay varios
       if(cand.length) k = 'i' + cand[0];
       else {
         const nk = 'n' + l.cl + '|' + provClave(l.prov);
@@ -5928,7 +5931,7 @@ function gcVisibles(todas){
     if(f.manual){ idx.push(i); return; }
     if(gcReal()){
       if(gcState.provSel && f.prov !== gcState.provSel) return;
-      if(gcState.soloMov && !(f.ini.c || f.ent.c || f.sal.c || f.ret.c)) return;
+      if(gcState.soloMov && !f.mov) return;
     }
     idx.push(i);
   });
@@ -5969,10 +5972,10 @@ function gcHtml(edit){
   const relleno = edit ? '' : Array.from({ length:Math.max(0, 22 - filas.length) }, () => '<tr class="gc-blank">' + '<td></td>'.repeat(22) + '</tr>').join('');
   const cuerpo = vis.map((i, pos) => {
     const f = todas[i], e = gcExist(f);
-    return `<tr><td class="c">${rvEsc(f.item || (pos + 1))}</td><td>${inp(i, 'prov', f.prov, 't')}</td><td>${inp(i, 'fact', f.fact, 't')}</td><td class="c">${inp(i, 'mon', f.mon, 't')}</td><td>${inp(i, 'cod', f.cod, 't')}</td><td class="gc-desc">${edit ? `<textarea class="t" rows="1" data-i="${i}" data-r="desc">${rvEsc(f.desc)}</textarea>` : rvEsc(f.desc)}</td>` +
+    return `<tr><td class="c">${pos + 1}</td><td>${inp(i, 'prov', f.prov, 't')}</td><td>${inp(i, 'fact', f.fact, 't')}</td><td class="c">${inp(i, 'mon', f.mon, 't')}</td><td>${inp(i, 'cod', f.cod, 't')}</td><td class="gc-desc">${edit ? `<textarea class="t" rows="1" data-i="${i}" data-r="desc">${rvEsc(f.desc)}</textarea>` : rvEsc(f.desc)}</td>` +
       `<td class="c">${inp(i, 'um', f.um, 't')}</td>` +
       GC_BLOQUES.map(b => nums(i, b[0], f)).join('') +
-      `<td class="n calc q">${gcFmt0(e.c)}</td><td class="n calc u">${e.c ? gcFmt(e.u) : ''}</td><td class="n calc tt">${gcFmt(e.t)}</td>` +
+      `<td class="n calc q${e.c < 0 ? ' gc-neg' : ''}">${gcFmt0(e.c)}</td><td class="n calc u">${e.c ? gcFmt(e.u) : ''}</td><td class="n calc tt${e.c < 0 ? ' gc-neg' : ''}">${gcFmt(e.t)}</td>` +
       (edit ? `<td class="x"><button type="button" class="gc-eye" data-eye="${i}" title="Ver facturas de este proveedor">${GC_OJO}</button>${f.manual ? `<button type="button" class="gc-rm" data-del="${i}" title="Quitar fila">✕</button>` : ''}</td>` : '') + '</tr>';
   }).join('');
   const tot = b => `<td class="n q">${gcFmt0(S[b].c)}</td><td></td><td class="n tt">${gcFmt(S[b].t)}</td>`;
@@ -5992,12 +5995,21 @@ function gcHtml(edit){
   <tfoot><tr><td colspan="7" style="text-align:right;">TOTALES DEL PERÍODO</td>${tot('ini')}${tot('ent')}${tot('sal')}${tot('ret')}${tot('ex')}</tr></tfoot></table>
   ${edit ? '' : '<div class="gc-firmas"><div>Elaborado por</div><div>Responsable de la toma física</div><div>Revisado por (Contabilidad)</div></div>'}`;
 }
+// Al terminar de cargar, el libro se ubica en el primer mes del año con movimiento (una sola vez por sesión)
+function gcMesInicial(){
+  if(window.gcMesFijado) return; window.gcMesFijado = true;
+  const a = gcState.anio, ms = [...Object.keys(gcImpMapa(a).meses), ...Object.keys(gcSalMapa(a).meses)].map(Number);
+  if(ms.length){ gcState.mes = Math.min(...ms); document.getElementById('gcMes').value = gcState.mes; }
+}
 function filas_neg(){ try{ return gcFilas().filter(f => gcExist(f).c < 0).length; }catch(e){ return 0; } }
 function gcRender(){
   const el = document.getElementById('gcSheet');
   el.innerHTML = gcHtml(true);
   const ajusta = t => { t.style.height = 'auto'; t.style.height = t.scrollHeight + 'px'; };
-  el.querySelectorAll('textarea').forEach(t => { ajusta(t); t.addEventListener('input', () => ajusta(t)); });
+  const tas = el.querySelectorAll('textarea');
+  tas.forEach(t => { t.style.height = 'auto'; });
+  const hs = [...tas].map(t => t.scrollHeight);
+  tas.forEach((t, i) => { t.style.height = hs[i] + 'px'; t.addEventListener('input', () => ajusta(t)); });
   el.querySelectorAll('input[data-r],textarea[data-r]').forEach(inp => inp.addEventListener('change', () => {
     const f = gcFilas()[+inp.dataset.i], r = inp.dataset.r.split('.');
     const texto = ['prov', 'fact', 'cod', 'desc', 'mon', 'um'].includes(r[0]);
@@ -6023,11 +6035,12 @@ function gcRender(){
   const hayDemo = gcState.demo && !real;
   const sinAnio = real && !invFilas.some(r => r.qty[gcState.anio] !== undefined);
   const ia = real ? gcImpMapa(gcState.anio) : null;
-  const avImp = !real ? '' : (!GC_IMPORT_GID ? ' · Entradas: falta el gid de Importaciones.' : (!gcImport ? ' · Entradas: no se pudo leer la pestaña Importaciones (¿está publicada?).' : ` · Entradas: ${ia.delAnio} líneas de ${gcState.anio} leídas de Importaciones` + (ia.nuevos ? `, ${ia.nuevos} producto(s) nuevo(s)` : '') + (ia.sinFecha ? `, ${ia.sinFecha} sin fecha de recepción (ignoradas)` : '') + '.'));
+  const avImp = !real ? '' : (window.gcImpCargando ? ' · Cargando entradas y salidas…' : !GC_IMPORT_GID ? ' · Entradas: falta el gid de Importaciones.' : (!gcImport ? ' · Entradas: no se pudo leer la pestaña Importaciones (¿está publicada?).' : ` · Entradas: ${ia.delAnio} líneas de ${gcState.anio} leídas de Importaciones` + (ia.nuevos ? `, ${ia.nuevos} producto(s) nuevo(s)` : '') + (ia.sinFecha ? `, ${ia.sinFecha} sin fecha de recepción (ignoradas)` : '') + '.'));
   const sa = real ? gcSalMapa(gcState.anio) : null;
-  const avSal = !real ? '' : (!GC_VENTAS_GID ? ' · Salidas: falta el gid de Ventas.' : (!gcVentas ? ' · Salidas: no se pudo leer la pestaña Ventas (¿está publicada?).' : ` · Salidas: ${sa.delAnio} líneas de ${gcState.anio} leídas de Ventas` + (sa.sinCodigo ? `, ${sa.sinCodigo} con código que no está en Inv. Inicial (${sa.codigosSin.join(', ')}…)` : '') + (sa.sinFecha ? `, ${sa.sinFecha} sin fecha (ignoradas)` : '') + '.'));
+  const avSal = !real || window.gcImpCargando ? '' : (!GC_VENTAS_GID ? ' · Salidas: falta el gid de Ventas.' : (!gcVentas ? ' · Salidas: no se pudo leer la pestaña Ventas (¿está publicada?).' : ` · Salidas: ${sa.delAnio} líneas de ${gcState.anio} leídas de Ventas` + (sa.sinCodigo ? `, ${sa.sinCodigo} con código que no está en Inv. Inicial (${sa.codigosSin.join(', ')}…)` : '') + (sa.sinFecha ? `, ${sa.sinFecha} sin fecha (ignoradas)` : '') + '.'));
   const negs = real ? filas_neg() : 0;
-  document.getElementById('gcAviso').textContent = real && !sinAnio && avImp ? (avImp + avSal).replace(/^ · /, '') + (negs ? ` · ATENCIÓN: ${negs} producto(s) con salidas mayores a su existencia en este mes.` : '') : sinAnio ? `Inv. Inicial no tiene una columna "${gcState.anio}": el inventario inicial sale en 0.` : (hayDemo ? 'Datos de ejemplo: así se verá el libro. Cuando conectemos las pestañas de Google Sheets se llenará solo; mientras tanto puedes escribir sobre las celdas.' : '');
+  const dorm = real ? gcFilas().filter(f => !f.manual && !f.mov).length : 0;
+  document.getElementById('gcAviso').textContent = real && !sinAnio && avImp ? (avImp + avSal).replace(/^ · /, '') + (dorm ? ` · ${dorm} productos dormidos (sin movimiento hasta este mes).` : '') + (negs ? ` · ATENCIÓN: ${negs} producto(s) con salidas mayores a su existencia en este mes.` : '') : sinAnio ? `Inv. Inicial no tiene una columna "${gcState.anio}": el inventario inicial sale en 0.` : (hayDemo ? 'Datos de ejemplo: así se verá el libro. Cuando conectemos las pestañas de Google Sheets se llenará solo; mientras tanto puedes escribir sobre las celdas.' : '');
 }
 function gcInit(){
   gcCargar();
@@ -6089,7 +6102,7 @@ function gcExcel(){
   // columnas (letras): H-J inicial, K-M entradas, N-P salidas, Q-S retiros, T-V existencias
   filas.forEach((f, i) => {
     const r = I0 + i, e = gcExist(f);
-    A.push([f.item || (i + 1), f.prov, f.fact, f.mon, f.cod, f.desc, f.um || '',
+    A.push([i + 1, f.prov, f.fact, f.mon, f.cod, f.desc, f.um || '',
       f.ini.c, f.ini.u, { f:'H' + r + '*I' + r, v:gcT(f.ini) },
       f.ent.c, f.ent.u, { f:'K' + r + '*L' + r, v:gcT(f.ent) },
       f.sal.c, f.sal.u, { f:'N' + r + '*O' + r, v:gcT(f.sal) },
@@ -6168,7 +6181,7 @@ document.querySelectorAll('.tab').forEach(tab => tab.addEventListener('click', (
   if(v === 'contable'){
     gcRender();
     if(!window.gcImpCargando && ((!gcImport && GC_IMPORT_GID) || (!gcVentas && GC_VENTAS_GID))){ window.gcImpCargando = true;
-      gcCargarFacturas(() => gcCargarImportaciones(() => gcCargarVentas(() => { window.gcImpCargando = false; gcRender(); }))); }
+      gcCargarFacturas(() => gcCargarImportaciones(() => gcCargarVentas(() => { window.gcImpCargando = false; gcMesInicial(); gcRender(); }))); }
   }
 }));
 
