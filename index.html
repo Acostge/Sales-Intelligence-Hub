@@ -540,6 +540,13 @@
   .gc-tbl td.x{border:none;padding:0 0 0 4px;width:18px;}
   .gc-tbl td.gc-neg{color:#c0262d;font-weight:700;}
   .gc-rm{border:none;background:none;color:#b33;cursor:pointer;font-size:13px;}
+  .gc-tasa-form{display:flex;flex-direction:column;gap:10px;margin:6px 0 10px;}
+  .gc-tasa-form label{display:flex;flex-direction:column;gap:4px;font-size:12.5px;font-weight:700;color:#0b3b5c;}
+  .gc-tasa-form label span{font-weight:400;color:#5B6B78;font-size:11.5px;}
+  .gc-tasa-form input{padding:8px 10px;border:1px solid #c5d0d9;border-radius:8px;font-size:14px;}
+  .gc-tasa-err{color:#c0262d;font-size:12.5px;min-height:16px;}
+  .gc-tasa-btns{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;}
+  .gc-nota-bs{font-size:11px;font-weight:700;color:#0b3b5c;margin:2px 0 6px;}
   .gc-eye{border:none;background:none;color:#2a78d6;cursor:pointer;padding:0 2px;line-height:1;vertical-align:middle;}
   .gc-eye:hover{color:#0b3b5c;}
   .gc-modal{position:fixed;inset:0;background:rgba(15,30,45,.55);z-index:9000;display:flex;align-items:center;justify-content:center;padding:20px;}
@@ -1235,6 +1242,16 @@
     </div>
     <div class="gc-aviso" id="gcAviso"></div>
     <div class="gc-scroll"><div id="gcSheet" class="gc-sheet"></div></div>
+    <div id="gcTasaModal" class="gc-modal hidden"><div class="gc-modal-box" style="width:min(460px,100%);">
+      <div class="gc-modal-head"><h3>¿A qué tasa de cambio quieres generar el documento?</h3></div>
+      <div class="gc-tasa-form">
+        <label>Tasa USD <span>(Bs por 1 USD)</span><input type="text" id="gcTasaUsd" inputmode="decimal" placeholder="Ej: 36,50"></label>
+        <label>Tasa EUR <span>(Bs por 1 EUR)</span><input type="text" id="gcTasaEur" inputmode="decimal" placeholder="Ej: 40,10"></label>
+        <label>% de ganancia sobre el costo <span>(solo en Salidas por ventas; 0 = al costo)</span><input type="text" id="gcTasaPct" inputmode="decimal"></label>
+        <div id="gcTasaErr" class="gc-tasa-err"></div>
+      </div>
+      <div class="gc-tasa-btns"><button type="button" class="btn" id="gcTasaNo">Cancelar</button><button type="button" class="btn" id="gcTasaSin">Sin convertir (USD / EUR)</button><button type="button" class="btn-accent" id="gcTasaOk">Generar en Bs</button></div>
+    </div></div>
     <div id="gcModal" class="gc-modal hidden"><div class="gc-modal-box">
       <div class="gc-modal-head"><h3 id="gcModalTit"></h3><button type="button" id="gcModalX" title="Cerrar">✕</button></div>
       <div id="gcModalBody"></div><div id="gcModalVista"></div>
@@ -5815,6 +5832,7 @@ const gcKeyPrev = () => { const p = bvPrev(gcState.anio, gcState.mes); return p.
 const gcKeySig = () => { const a = gcState.mes === 11 ? gcState.anio + 1 : gcState.anio, m = gcState.mes === 11 ? 0 : gcState.mes + 1; return a + '-' + bvPad(m + 1); };
 const gcT = x => gcR2(x.c * x.u);
 function gcExist(f){
+  if(f.exO) return f.exO;   // exportación en Bs: existencias ya calculadas al costo y convertidas
   const c = Math.round(f.ini.c + f.ent.c - f.sal.c - f.ret.c), t = gcR2(gcT(f.ini) + gcT(f.ent) - gcT(f.sal) - gcT(f.ret));
   return { c, t, u:c ? gcR2(t / c) : 0 };
 }
@@ -6005,6 +6023,23 @@ function gcFilas(){
   }
   return gcState.meses[k];
 }
+// Conversión a Bs para exportar: cada producto con la tasa de su moneda; las salidas por ventas llevan además el % de ganancia sobre el costo.
+// Las existencias se calculan al costo (sin la ganancia) y luego se convierten.
+function gcConvFilas(todas, vis, conv){
+  const out = todas.slice();
+  vis.forEach(i => {
+    const f = todas[i], rate = /EUR|€/i.test(f.mon) ? conv.eur : conv.usd, e = gcExist(f), k = 1 + (conv.pct || 0) / 100;
+    const sc = b => ({ c:f[b].c, u:gcR2(f[b].u * rate) });
+    const g = Object.assign({}, f, { mon:'Bs', ini:sc('ini'), ent:sc('ent'), ret:sc('ret'), sal:{ c:f.sal.c, u:gcR2(f.sal.u * rate * k) } });
+    const t = gcR2(e.t * rate);
+    g.exO = { c:e.c, t, u:e.c ? gcR2(t / e.c) : 0 };
+    out[i] = g;
+  });
+  return out;
+}
+function gcNotaBs(conv){
+  return 'Expresado en bolívares (Bs) · Tasa: Bs ' + gcFmt(conv.usd) + ' por USD · Bs ' + gcFmt(conv.eur) + ' por EUR' + (conv.pct ? ' · Salidas por ventas con ' + gcFmt(conv.pct) + '% de ganancia sobre el costo' : ' · Salidas por ventas al costo');
+}
 function gcSumas(filas){
   const s = { ini:{ c:0, t:0 }, ent:{ c:0, t:0 }, sal:{ c:0, t:0 }, ret:{ c:0, t:0 }, ex:{ c:0, t:0 } };
   filas.forEach(f => {
@@ -6020,9 +6055,11 @@ function gcPeriodo(){
 }
 function gcHoy(){ const h = new Date(); return bvPad(h.getDate()) + '/' + bvPad(h.getMonth() + 1) + '/' + h.getFullYear(); }
 
-function gcHtml(edit, pantalla){
+function gcHtml(edit, pantalla, conv){
   pantalla = pantalla || edit;
-  const todas = gcFilas(), vis = gcVisibles(todas), filas = vis.map(i => todas[i]), per = gcPeriodo(), S = gcSumas(filas);
+  let todas = gcFilas(); const vis = gcVisibles(todas);
+  if(conv) todas = gcConvFilas(todas, vis, conv);
+  const filas = vis.map(i => todas[i]), per = gcPeriodo(), S = gcSumas(filas);
   const inp = (i, ruta, v, cls) => edit ? `<input class="${cls || ''}" data-i="${i}" data-r="${ruta}" value="${rvEsc(v)}">` : rvEsc(cls === 't' ? v : (typeof v === 'number' ? gcFmt(v) : v));
   const nums = (i, b, f) => `<td class="n q">${edit ? `<input data-i="${i}" data-r="${b}.c" value="${f[b].c ? gcFmt0(f[b].c) : ''}">` : (f[b].c ? gcFmt0(f[b].c) : '')}</td>` +
     `<td class="n u">${edit ? `<input data-i="${i}" data-r="${b}.u" value="${f[b].u ? gcFmt(f[b].u) : ''}">` : (f[b].u ? gcFmt(f[b].u) : '')}</td>` +
@@ -6039,6 +6076,7 @@ function gcHtml(edit, pantalla){
   const tot = b => `<td class="n q">${gcFmt0(S[b].c)}</td><td></td><td class="n tt">${gcFmt(S[b].t)}</td>`;
   const hdr3 = ['Cant.', 'C.Unit.', 'C. Total'];
   return `<div class="gc-top"><img src="logo-artrogen.png" alt="ARTROGEN"><h2>REGISTRO EN EL LIBRO DE INVENTARIOS</h2></div>
+  ${conv ? `<div class="gc-nota-bs">${rvEsc(gcNotaBs(conv))}</div>` : ''}
   <div class="gc-meta"><table>
     <tr><td class="k">NOMBRE, RAZÓN SOCIAL:</td><td>${rvEsc(gcState.empresa)}</td></tr>
     <tr><td class="k">RIF:</td><td>${rvEsc(gcState.rif)}</td></tr>
@@ -6130,13 +6168,42 @@ function gcInit(){
     const [a, m] = sig.split('-').map(Number); gcState.anio = a; gcState.mes = m - 1;
     document.getElementById('gcMes').value = gcState.mes; document.getElementById('gcAnio').value = gcState.anio; gcRender();
   };
-  document.getElementById('gcPdf').onclick = gcPdf;
-  document.getElementById('gcExcel').onclick = gcExcel;
+  document.getElementById('gcPdf').onclick = () => gcPedirTasa('pdf');
+  document.getElementById('gcExcel').onclick = () => gcPedirTasa('excel');
+  document.getElementById('gcTasaOk').onclick = () => gcTasaConfirmar(true);
+  document.getElementById('gcTasaSin').onclick = () => gcTasaConfirmar(false);
+  document.getElementById('gcTasaNo').onclick = () => { document.getElementById('gcTasaModal').classList.add('hidden'); };
 }
-function gcPdf(){
+const GC_TASA_KEY = 'piemca_gc_tasas';
+let gcTasaDestino = 'pdf';
+function gcPedirTasa(dest){
+  gcTasaDestino = dest;
+  let t = {}; try{ t = JSON.parse(localStorage.getItem(GC_TASA_KEY) || '{}'); }catch(e){}
+  document.getElementById('gcTasaUsd').value = t.usd ? gcFmt(t.usd) : '';
+  document.getElementById('gcTasaEur').value = t.eur ? gcFmt(t.eur) : '';
+  document.getElementById('gcTasaPct').value = t.pct ? gcFmt(t.pct) : '0,00';
+  document.getElementById('gcTasaErr').textContent = '';
+  document.getElementById('gcTasaModal').classList.remove('hidden');
+  document.getElementById('gcTasaUsd').focus();
+}
+function gcTasaConfirmar(convertir){
+  let conv = null;
+  if(convertir){
+    const num = id => { const n = invParsePrecio(document.getElementById(id).value); return n === null ? 0 : n; };
+    conv = { usd:num('gcTasaUsd'), eur:num('gcTasaEur'), pct:num('gcTasaPct') };
+    const filas = gcVisibles(gcFilas()).map(i => gcFilas()[i]);
+    const hayEur = filas.some(f => /EUR|€/i.test(f.mon)), hayUsd = filas.some(f => !/EUR|€/i.test(f.mon));
+    if((hayUsd && !(conv.usd > 0)) || (hayEur && !(conv.eur > 0))){
+      document.getElementById('gcTasaErr').textContent = 'Escribe la tasa' + (hayUsd && hayEur ? ' de USD y de EUR' : (hayEur ? ' de EUR' : ' de USD')) + ' (Bs por unidad).'; return; }
+    try{ localStorage.setItem(GC_TASA_KEY, JSON.stringify(conv)); }catch(e){}
+  }
+  document.getElementById('gcTasaModal').classList.add('hidden');
+  if(gcTasaDestino === 'pdf') gcPdf(conv); else gcExcel(conv);
+}
+function gcPdf(conv){
   const viejo = document.getElementById('gcReport'); if(viejo) viejo.remove();
   const r = document.createElement('div'); r.id = 'gcReport'; r.style.display = 'none';
-  r.innerHTML = '<div class="gc-sheet">' + gcHtml(false) + '</div>';
+  r.innerHTML = '<div class="gc-sheet">' + gcHtml(false, false, conv) + '</div>';
   document.body.appendChild(r);
   document.body.classList.add('gc-printing');
   const orig = document.title; document.title = 'Libro_Inventario_' + gcKey();
@@ -6144,11 +6211,13 @@ function gcPdf(){
   window.addEventListener('afterprint', limpiar);
   window.print();
 }
-function gcExcel(){
+function gcExcel(conv){
   // Excel completo: lleva lo mismo que el PDF (encabezado, método FEFO, todas las columnas, cinco bloques y totales)
-  const todas = gcFilas(), vis = gcVisibles(todas), filas = vis.map(i => todas[i]), per = gcPeriodo(), S = gcSumas(filas);
+  let todas = gcFilas(); const vis = gcVisibles(todas);
+  if(conv) todas = gcConvFilas(todas, vis, conv);
+  const filas = vis.map(i => todas[i]), per = gcPeriodo(), S = gcSumas(filas);
   const A = [
-    ['REGISTRO EN EL LIBRO DE INVENTARIOS'], [],
+    ['REGISTRO EN EL LIBRO DE INVENTARIOS'], [conv ? gcNotaBs(conv) : ''],
     ['NOMBRE, RAZÓN SOCIAL:', '', gcState.empresa, '', '', '', '', 'FECHA:', '', gcHoy()],
     ['RIF:', '', gcState.rif, '', '', '', '', 'PERÍODO INICIAL:', '', per.ini],
     ['RESPONSABLE DE LA TOMA FÍSICA DEL INVENTARIO:', '', gcState.resp, '', '', '', '', 'PERÍODO FINAL:', '', per.fin], []
@@ -6169,9 +6238,9 @@ function gcExcel(){
       f.ent.c, f.ent.u, { f:'K' + r + '*L' + r, v:gcT(f.ent) },
       f.sal.c, f.sal.u, { f:'N' + r + '*O' + r, v:gcT(f.sal) },
       f.ret.c, f.ret.u, { f:'Q' + r + '*R' + r, v:gcT(f.ret) },
-      { f:'H' + r + '+K' + r + '-N' + r + '-Q' + r, v:e.c },
-      { f:'IF(T' + r + '=0,0,ROUND(V' + r + '/T' + r + ',2))', v:e.u },
-      { f:'J' + r + '+M' + r + '-P' + r + '-S' + r, v:e.t }]);
+      conv ? e.c : { f:'H' + r + '+K' + r + '-N' + r + '-Q' + r, v:e.c },
+      conv ? e.u : { f:'IF(T' + r + '=0,0,ROUND(V' + r + '/T' + r + ',2))', v:e.u },
+      conv ? e.t : { f:'J' + r + '+M' + r + '-P' + r + '-S' + r, v:e.t }]);   // en Bs las existencias van como valores (se calculan al costo)
   });
   const ult = I0 + filas.length - 1;
   const tot = (col, v) => ({ f:'SUM(' + col + I0 + ':' + col + ult + ')', v });
