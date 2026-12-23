@@ -5771,6 +5771,41 @@ const GC_IMP_CACHE = 'piemca_cached_importaciones';
 const GC_VENTAS_GID = '712534528';   // gid de la pestaña "Ventas" (salidas: ÍTEM, FECHA, CÓDIGO, DESCRIPCIÓN, CANT.)
 const GC_VEN_CACHE = 'piemca_cached_ventas_salidas';
 let gcImport = null, gcVentas = null, gcImpCache = {}, gcSalCache = {};
+// Proveedores que entran al libro: pestaña Base de Datos, columna "L. Inv." (Sí / No). Vacío = se incluye.
+let gcProvLibro = null, gcExclCache = {};
+const GC_PLIB_CACHE = 'piemca_cached_prov_libro';
+function gcCargarProvLibro(cb){
+  const parsear = d => {
+    const mapa = {}; let sinMarcar = 0;
+    for(let i = 0; i < Math.min(d.length, 15); i++){
+      const f = (d[i] || []).map(invNorm), cp = f.indexOf('PROVEEDOR'), cl = f.findIndex(x => x.replace(/\s/g, '').startsWith('L.INV'));
+      if(cp < 0 || cl < 0) continue;
+      d.slice(i + 1).forEach(r => {
+        const nom = String(r[cp] == null ? '' : r[cp]).trim(); if(!nom) return;
+        const k = provClave(nom), v = invNorm(r[cl]);
+        const val = v.startsWith('NO') ? false : (v.startsWith('SI') ? true : null);
+        if(mapa[k] === undefined || (mapa[k].val === null && val !== null)) mapa[k] = { nom, val };   // un solo nombre aunque se repita (varios contactos)
+      });
+      Object.values(mapa).forEach(x => { if(x.val === null) sinMarcar++; });
+      return { mapa, sinMarcar };
+    }
+    return { mapa:{}, sinMarcar:0, sinColumna:true };
+  };
+  const fin = r => { gcProvLibro = r || { mapa:{}, sinMarcar:0, sinColumna:true }; gcExclCache = {}; cb(); };
+  Papa.parse(PROVEEDORES_CSV_URL, { download:true, header:false, skipEmptyLines:true,
+    complete: res => { const d = res.data || []; if(!d.length || String(d[0][0] || '').trim().startsWith('<')){ fin(null); return; }
+      try{ localStorage.setItem(GC_PLIB_CACHE, JSON.stringify(d)); }catch(e){} fin(parsear(d)); },
+    error: () => { try{ fin(parsear(JSON.parse(localStorage.getItem(GC_PLIB_CACHE) || '[]'))); }catch(e){ fin(null); } } });
+}
+function gcExcluido(prov){
+  if(!prov || !gcProvLibro) return false;
+  if(gcExclCache[prov] !== undefined) return gcExclCache[prov];
+  const k = provClave(prov); let ex = false;
+  const m = gcProvLibro.mapa;
+  if(m[k] !== undefined) ex = m[k].val === false;
+  else { const h = Object.keys(m).find(x => x && k && (x.includes(k) || k.includes(x))); ex = h !== undefined && m[h].val === false; }
+  return (gcExclCache[prov] = ex);
+}
 const gcNum = v => { const n = invParsePrecio(v); return n === null ? 0 : n; };   // acepta 1.234,50 · 1,234.50 · 1234.5
 const gcR2 = n => Math.round((n + Number.EPSILON) * 100) / 100;
 const gcFmt0 = n => Number(Math.round(n) || 0).toLocaleString('es-ES', { maximumFractionDigits:0, useGrouping:'always' });
@@ -5951,6 +5986,7 @@ function gcVisibles(todas){
   todas.forEach((f, i) => {
     if(f.manual){ idx.push(i); return; }
     if(gcReal()){
+      if(gcExcluido(f.prov)) return;
       if(gcState.provSel && f.prov !== gcState.provSel) return;
       if(gcState.soloMov && !f.mov) return;
     }
@@ -6051,8 +6087,9 @@ function gcRender(){
   document.getElementById('gcProvBox').style.display = real ? '' : 'none';
   document.getElementById('gcAddFila').style.display = real ? 'none' : '';
   if(real){
-    const provs = [...new Set(gcBuild(gcState.anio, 0).map(r => r.prov).filter(Boolean))].sort((a, b) => a.localeCompare(b));
-    if(selP.dataset.n !== String(provs.length)){ selP.innerHTML = '<option value="">Todos los proveedores</option>' + provs.map(x => `<option>${rvEsc(x)}</option>`).join(''); selP.dataset.n = provs.length; }
+    const provs = [...new Set(gcBuild(gcState.anio, 0).map(r => r.prov).filter(x => x && !gcExcluido(x)))].sort((a, b) => a.localeCompare(b));
+    const sig = provs.join('|');
+    if(selP.dataset.n !== sig){ selP.innerHTML = '<option value="">Todos los proveedores</option>' + provs.map(x => `<option>${rvEsc(x)}</option>`).join(''); selP.dataset.n = sig; }
     selP.value = gcState.provSel; document.getElementById('gcSoloMov').checked = gcState.soloMov;
   }
   const hayDemo = gcState.demo && !real;
@@ -6062,8 +6099,10 @@ function gcRender(){
   const sa = real ? gcSalMapa(gcState.anio) : null;
   const avSal = !real || window.gcImpCargando ? '' : (!GC_VENTAS_GID ? ' · Salidas: falta el gid de Ventas.' : (!gcVentas ? ' · Salidas: no se pudo leer la pestaña Ventas (¿está publicada?).' : ` · Salidas: ${sa.delAnio} líneas de ${gcState.anio} leídas de Ventas` + (sa.sinCodigo ? `, ${sa.sinCodigo} con código que no está en Inv. Inicial (${sa.codigosSin.join(', ')}…)` : '') + (sa.sinFecha ? `, ${sa.sinFecha} sin fecha (ignoradas)` : '') + '.'));
   const negs = real ? filas_neg() : 0;
-  const dorm = real ? gcFilas().filter(f => !f.manual && !f.mov).length : 0;
-  document.getElementById('gcAviso').textContent = real && !sinAnio && avImp ? (avImp + avSal).replace(/^ · /, '') + (dorm ? ` · ${dorm} productos dormidos (sin movimiento hasta este mes).` : '') + (negs ? ` · ATENCIÓN: ${negs} producto(s) con salidas mayores a su existencia en este mes.` : '') : sinAnio ? `Inv. Inicial no tiene una columna "${gcState.anio}": el inventario inicial sale en 0.` : (hayDemo ? 'Datos de ejemplo: así se verá el libro. Cuando conectemos las pestañas de Google Sheets se llenará solo; mientras tanto puedes escribir sobre las celdas.' : '');
+  const dorm = real ? gcFilas().filter(f => !f.manual && !f.mov && !gcExcluido(f.prov)).length : 0;
+  const exMov = real ? gcFilas().filter(f => !f.manual && f.mov && gcExcluido(f.prov)).length : 0;
+  const avLib = !real || !gcProvLibro ? '' : (gcProvLibro.sinColumna ? ' · No encontré la columna "L. Inv." en Base de Datos: entran todos los proveedores.' : (gcProvLibro.sinMarcar ? ` · ${gcProvLibro.sinMarcar} proveedor(es) sin Sí/No en L. Inv. (se incluyen).` : ''));
+  document.getElementById('gcAviso').textContent = real && !sinAnio && avImp ? (avImp + avSal).replace(/^ · /, '') + (dorm ? ` · ${dorm} productos dormidos (sin movimiento hasta este mes).` : '') + (exMov ? ` · ATENCIÓN: ${exMov} producto(s) de proveedores excluidos (L. Inv. = No) tienen movimiento y NO aparecen en el libro.` : '') + avLib + (negs ? ` · ATENCIÓN: ${negs} producto(s) con salidas mayores a su existencia en este mes.` : '') : sinAnio ? `Inv. Inicial no tiene una columna "${gcState.anio}": el inventario inicial sale en 0.` : (hayDemo ? 'Datos de ejemplo: así se verá el libro. Cuando conectemos las pestañas de Google Sheets se llenará solo; mientras tanto puedes escribir sobre las celdas.' : '');
 }
 function gcInit(){
   gcCargar();
@@ -6203,8 +6242,8 @@ document.querySelectorAll('.tab').forEach(tab => tab.addEventListener('click', (
   document.getElementById('viewContable').classList.toggle('hidden', v !== 'contable');
   if(v === 'contable'){
     gcRender();
-    if(!window.gcImpCargando && ((!gcImport && GC_IMPORT_GID) || (!gcVentas && GC_VENTAS_GID))){ window.gcImpCargando = true;
-      gcCargarFacturas(() => gcCargarImportaciones(() => gcCargarVentas(() => { window.gcImpCargando = false; gcMesInicial(); gcRender(); }))); }
+    if(!window.gcImpCargando && ((!gcImport && GC_IMPORT_GID) || (!gcVentas && GC_VENTAS_GID) || gcProvLibro === null)){ window.gcImpCargando = true;
+      gcCargarProvLibro(() => gcCargarFacturas(() => gcCargarImportaciones(() => gcCargarVentas(() => { window.gcImpCargando = false; gcMesInicial(); gcRender(); })))); }
   }
 }));
 
